@@ -10,9 +10,9 @@
 
 import {
   dbase, doc, getDoc, setDoc, serverTimestamp, catat,
-} from "./db.js?v=4.0.0";
-import { bolehAkses } from "./auth.js?v=4.0.0";
-import { aman, kabar } from "./ui.js?v=4.0.0";
+} from "./db.js?v=4.1.0";
+import { bolehAkses } from "./auth.js?v=4.1.0";
+import { aman, kabar } from "./ui.js?v=4.1.0";
 
 // Isi awal, dipakai HANYA kalau dokumennya belum pernah dibuat di
 // Firestore sama sekali — begitu ada perubahan pertama (tambah/

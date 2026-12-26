@@ -6,7 +6,7 @@ import { initializeApp }
   from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
-  collection, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc, runTransaction,
+  collection, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc, deleteField, runTransaction,
   serverTimestamp, writeBatch, query, where, orderBy, limit, onSnapshot,
   getDocs, increment,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
@@ -14,7 +14,7 @@ import { getAuth, EmailAuthProvider, reauthenticateWithCredential, updatePasswor
   updateEmail }
   from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 
-import { FIREBASE, MODE_UJI, ZONA } from "./config.js?v=4.0.0";
+import { FIREBASE, MODE_UJI, ZONA } from "./config.js?v=4.1.0";
 
 export const app = initializeApp(FIREBASE);
 export const auth = getAuth(app);
@@ -28,7 +28,7 @@ export const dbase = initializeFirestore(app, {
 });
 
 export {
-  collection, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc, runTransaction,
+  collection, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc, deleteField, runTransaction,
   serverTimestamp, writeBatch, query, where, orderBy, limit, onSnapshot,
   getDocs, increment, EmailAuthProvider, reauthenticateWithCredential,
   updatePassword, updateEmail,

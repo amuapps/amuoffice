@@ -9,8 +9,8 @@
 // File ini hanya MENAMPILKAN. Penerbitan dan perubahan status ada di
 // serah.js, supaya nomor & status dokumen selalu berubah bersamaan.
 
-import { SHOWROOM, ZONA } from "./config.js?v=4.0.0";
-import { aman, keTanggal, tanggal, tanggalJam } from "./ui.js?v=4.0.0";
+import { SHOWROOM, ZONA } from "./config.js?v=4.1.0";
+import { aman, keTanggal, tanggal, tanggalJam } from "./ui.js?v=4.1.0";
 
 export const JENIS = [["stnk", "STNK"], ["plat", "Plat (kaleng)"], ["bpkb", "BPKB"]];
 export const BERKAS = [

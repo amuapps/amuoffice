@@ -3,11 +3,11 @@
 // tombol, biar tampilan utamanya bersih — baru muncul kalau memang
 // mau menyaring datanya.
 
-import { dbase, collection, getDocs, query, where, orderBy } from "./db.js?v=4.0.0";
-import { sesi } from "./auth.js?v=4.0.0";
-import { muatTipe } from "./tipe.js?v=4.0.0";
-import { rupiah, aman, namaTampilan } from "./ui.js?v=4.0.0";
-import { resolveNamaSales, hargaEfektif, sudahLunas } from "./cetak.js?v=4.0.0";
+import { dbase, collection, getDocs, query, where, orderBy } from "./db.js?v=4.1.0";
+import { sesi } from "./auth.js?v=4.1.0";
+import { muatTipe } from "./tipe.js?v=4.1.0";
+import { rupiah, aman, namaTampilan } from "./ui.js?v=4.1.0";
+import { resolveNamaSales, hargaEfektif, sudahLunas } from "./cetak.js?v=4.1.0";
 
 const NAMA_BULAN = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
   "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];

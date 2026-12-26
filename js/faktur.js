@@ -13,12 +13,12 @@
 import {
   dbase, collection, doc, getDoc, getDocs, setDoc, updateDoc, query, where, limit,
   serverTimestamp, catat,
-} from "./db.js?v=4.0.0";
-import { bolehAkses, sesi } from "./auth.js?v=4.0.0";
-import { muatLeasing, leasingDari } from "./leasing.js?v=4.0.0";
-import { dokumenBaru } from "./serah.js?v=4.0.0";
-import { cetakPengajuanFaktur } from "./cetak.js?v=4.0.0";
-import { aman, kabar, tanggal } from "./ui.js?v=4.0.0";
+} from "./db.js?v=4.1.0";
+import { bolehAkses, sesi } from "./auth.js?v=4.1.0";
+import { muatLeasing, leasingDari } from "./leasing.js?v=4.1.0";
+import { dokumenBaru } from "./serah.js?v=4.1.0";
+import { cetakPengajuanFaktur } from "./cetak.js?v=4.1.0";
+import { aman, kabar, tanggal } from "./ui.js?v=4.1.0";
 
 async function tandaiDiajukan({ t, unit }) {
   const ref = doc(dbase, "dokumen_kendaraan", t.id);

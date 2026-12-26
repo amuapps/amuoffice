@@ -25,13 +25,13 @@
 import {
   dbase, collection, doc, getDocs, query, where, limit, orderBy,
   runTransaction, increment, nomorBerikutnya, catat, tandaBaru,
-} from "./db.js?v=4.0.0";
-import { bolehAkses, sesi } from "./auth.js?v=4.0.0";
-import { muatChannel, channelDari } from "./channel.js?v=4.0.0";
-import { muatTipe, sinkronKatalog } from "./tipe.js?v=4.0.0";
-import { konfirmasi } from "./dialog.js?v=4.0.0";
-import { SHOWROOM } from "./config.js?v=4.0.0";
-import { aman, kabar, tanggal, kunciHari, pasangHurufBesar } from "./ui.js?v=4.0.0";
+} from "./db.js?v=4.1.0";
+import { bolehAkses, sesi } from "./auth.js?v=4.1.0";
+import { muatChannel, channelDari } from "./channel.js?v=4.1.0";
+import { muatTipe, sinkronKatalog } from "./tipe.js?v=4.1.0";
+import { konfirmasi } from "./dialog.js?v=4.1.0";
+import { SHOWROOM } from "./config.js?v=4.1.0";
+import { aman, kabar, tanggal, kunciHari, pasangHurufBesar } from "./ui.js?v=4.1.0";
 
 // "" = Showroom (pusat). Dipakai sebagai nilai <option> & pembanding.
 const PUSAT = "";

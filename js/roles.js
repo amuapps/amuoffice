@@ -2,9 +2,9 @@
 // Menambah peran baru cukup menambah satu blok di bawah,
 // tanpa menyentuh kode fitur yang sudah jalan.
 
-import { labelItem, labelGrup } from "./label.js?v=4.0.0";
-import { daftarKodeUntuk } from "./akses.js?v=4.0.0";
-import { dbase, doc, getDoc } from "./db.js?v=4.0.0";
+import { labelItem, labelGrup } from "./label.js?v=4.1.0";
+import { daftarKodeUntuk } from "./akses.js?v=4.1.0";
+import { dbase, doc, getDoc } from "./db.js?v=4.1.0";
 
 // ── Batas diskon MENYELURUH (diinput manual oleh Owner) ─────────
 // Disimpan di /pengaturan/diskon { batas: <angka> | null }.
@@ -37,7 +37,7 @@ export function setBatasDiskonGlobal(nilai) {
 //   stok.lihat  stok.ubah
 //   spk.buat    spk.lihat   spk.setujui
 //   kas.lihat   kas.input
-//   laba.lihat        → harga beli, HPP, margin
+//   laba.lihat        → harga modal, HPP, margin (KHUSUS Superadmin)
 //   berkas.lihat      → foto KTP/KK pengajuan leasing
 //   agen.lihat        → nominal fee agen
 //   kelola.pengguna   ekspor   log.lihat
@@ -116,6 +116,7 @@ const SALES = { grup: "Sales", butir: [
 const SISTEM_LENGKAP = { grup: "Sistem", butir: [
   { label: "Database Konsumen", rute: "#/pelanggan", kode: "SYS-02" },
   { label: "Log Aktivitas", rute: "#/log", kode: "SYS-09" },
+  { label: "Profil Perusahaan", rute: "#/perusahaan", kode: "SYS-17" },
   { label: "Panel Akses", rute: "#/akses", kode: "SYS-10" },
   { label: "Persetujuan Perubahan", rute: "#/persetujuan", kode: "SYS-11" },
   { label: "Tentang Aplikasi", rute: "#/tentang", kode: "SYS-13" },
@@ -127,7 +128,7 @@ const SISTEM_PELANGGAN_SAJA = { grup: "Sistem", butir: [
 
 export const PERAN = {
   owner: {
-    label: "Owner", kode: "OWN", warna: "sein",
+    label: "Superadmin (Owner)", kode: "OWN", warna: "sein",
     beranda: "#/dashboard", batasDiskon: null, izin: ["*"],
     menu: [BERANDA, DASHBOARD, INBOX, SALES, INVENTORY, DOKUMEN_LENGKAP, MASTER_DATA, SISTEM_LENGKAP],
   },
@@ -137,7 +138,7 @@ export const PERAN = {
     beranda: "#/beranda", batasDiskon: 500000,
     izin: [
       "stok.lihat", "stok.ubah", "spk.buat", "spk.lihat", "cetak.dokumen",
-      "kas.lihat", "kas.input", "laba.lihat", "berkas.lihat", "ekspor",
+      "kas.lihat", "kas.input", "berkas.lihat", "ekspor",
       "agen.lihat", "dokumen.lihat", "dokumen.konfirmasi",
     ],
     // Admin tidak diberi izin kelola.pengguna, jadi menu Pengguna

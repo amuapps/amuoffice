@@ -3,7 +3,7 @@ rules_version = '2';
 // Keamanan sistem ini sepenuhnya ada di file ini, bukan di
 // JavaScript. Kode di browser bisa dibaca dan diubah siapa saja.
 //
-// VERSI 4.0.0. File di repo TIDAK otomatis aktif: setiap kali berubah,
+// VERSI 4.1.0. File di repo TIDAK otomatis aktif: setiap kali berubah,
 // tempel ke Firebase Console → Firestore Database → Rules → Publish.
 // Koleksi yang tidak disebut di sini otomatis ditolak (aturan terakhir).
 
@@ -77,10 +77,19 @@ service cloud.firestore {
       // (lihat kunciUnitTransaksi/lepasUnitTransaksi di stok.js).
       // Hapus tipe KHUSUS Owner (tombol Hapus di Master Tipe Motor).
       allow delete: if salahSatu(['owner']);
-      allow create, update: if salahSatu(['owner', 'admin']) ||
-        (salahSatu(['sales']) &&
-         request.resource.data.diff(resource.data).affectedKeys()
-           .hasOnly(['jumlahReady']));
+      // Field biaya (harga modal) tidak boleh ditulis di sini: dokumen
+      // ini dibaca semua karyawan. Tempatnya di subkoleksi rahasia.
+      allow create: if salahSatu(['owner', 'admin']) &&
+        !request.resource.data.keys().hasAny(
+          ['hargaTebusTipe', 'biayaKirim', 'aksesoris', 'lainLain', 'hargaOffroad']);
+      allow update: if salahSatu(['owner']) ||
+        (salahSatu(['admin']) && !berubah().hasAny(
+          ['hargaTebusTipe', 'biayaKirim', 'aksesoris', 'lainLain', 'hargaOffroad'])) ||
+        (salahSatu(['sales']) && berubah().hasOnly(['jumlahReady']));
+
+      match /rahasia/{doc} {
+        allow read, write: if salahSatu(['owner']);
+      }
     }
 
     // ── Referensi: daftar saran Tipe & Warna (dulu statis di
@@ -105,8 +114,9 @@ service cloud.firestore {
          request.resource.data.diff(resource.data).affectedKeys()
            .hasOnly(['status', 'spkId']));
 
+      // Harga modal: khusus Superadmin, termasuk mengisinya.
       match /rahasia/{doc} {
-        allow read, write: if salahSatu(['owner', 'admin']);
+        allow read, write: if salahSatu(['owner']);
       }
     }
 
@@ -187,9 +197,23 @@ service cloud.firestore {
           (resource.data.get(k, 'belum') in ['belum', 'diproses', 'selesai', 'diserahkan'] &&
            request.resource.data.get(k, 'belum') in ['belum', 'diproses', 'selesai', 'diserahkan']);
       }
+      // BPKB keluar dari Admin hanya lewat dua jalan, untuk SIAPA PUN
+      // termasuk Superadmin: cash yang SPK-nya lunas ke konsumen, atau
+      // kredit ke leasing. Jalur konsumen dicek ke SPK aslinya.
+      function spk() {
+        return getAfter(/databases/$(database)/documents/transaksi/$(id)).data;
+      }
+      function bpkbSah() {
+        return request.resource.data.get('bpkbStatus', 'belum') != 'keluar' ||
+          !berubah().hasAny(['bpkbStatus', 'bpkbKeluarKe']) ||
+          (request.resource.data.bpkbKeluarKe == 'leasing' && resource.data.kredit == true) ||
+          (request.resource.data.bpkbKeluarKe == 'konsumen' &&
+           !('kredit' in spk().caraBayar) && spk().statusBayar == 'lunas');
+      }
       allow read: if salahSatu(['owner', 'admin']) || milikBiro();
-      allow create: if salahSatu(['owner', 'admin']);
-      allow update: if salahSatu(['owner', 'admin']) ||
+      allow create: if salahSatu(['owner', 'admin']) &&
+        request.resource.data.get('bpkbStatus', 'belum') == 'belum';
+      allow update: if (salahSatu(['owner', 'admin']) && bpkbSah()) ||
         (milikBiro() &&
          berubah().hasOnly([
            'berkasStatus', 'berkasDikonfirmasiPada', 'berkasDikonfirmasiOleh',

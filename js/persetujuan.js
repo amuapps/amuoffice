@@ -7,14 +7,14 @@
 import {
   dbase, doc, collection, getDoc, getDocs, updateDoc, query, where,
   writeBatch, catat, sertakanLog, serverTimestamp, increment,
-} from "./db.js?v=4.0.0";
-import { bolehAkses, sesi } from "./auth.js?v=4.0.0";
-import { simpanPelangganOtomatis } from "./pelanggan.js?v=4.0.0";
-import { terapkanPerubahanUnit } from "./stok.js?v=4.0.0";
-import { hitungTotalDibayar, hargaEfektif } from "./cetak.js?v=4.0.0";
-import { buatNotifikasi } from "./notifikasi.js?v=4.0.0";
-import { konfirmasi } from "./dialog.js?v=4.0.0";
-import { aman, kabar, tanggalJam, namaTampilan } from "./ui.js?v=4.0.0";
+} from "./db.js?v=4.1.0";
+import { bolehAkses, sesi } from "./auth.js?v=4.1.0";
+import { simpanPelangganOtomatis } from "./pelanggan.js?v=4.1.0";
+import { terapkanPerubahanUnit } from "./stok.js?v=4.1.0";
+import { hitungTotalDibayar, hargaEfektif } from "./cetak.js?v=4.1.0";
+import { buatNotifikasi } from "./notifikasi.js?v=4.1.0";
+import { konfirmasi } from "./dialog.js?v=4.1.0";
+import { aman, kabar, tanggalJam, namaTampilan } from "./ui.js?v=4.1.0";
 
 const LABEL_JENIS = {
   pelanggan_spk: "Perubahan Data Pembeli/Pemakai",

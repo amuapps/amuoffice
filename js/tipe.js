@@ -4,16 +4,16 @@
 // masuk nanti hanya butuh dua nomor.
 
 import {
-  dbase, collection, doc, getDocs, setDoc, deleteDoc, query, where, limit,
+  dbase, collection, doc, getDoc, getDocs, setDoc, deleteDoc, writeBatch, deleteField, query, where, limit,
   orderBy, serverTimestamp, catat, tandaBaru,
-} from "./db.js?v=4.0.0";
-import { bolehAkses, sesi, konfirmasiPassword } from "./auth.js?v=4.0.0";
-import { konfirmasi, tanya, beritahu } from "./dialog.js?v=4.0.0";
-import { MEREK_UTAMA } from "./config.js?v=4.0.0";
-import { muatSaranTipe, muatSaranWarna } from "./referensi.js?v=4.0.0";
+} from "./db.js?v=4.1.0";
+import { bolehAkses, sesi, konfirmasiPassword } from "./auth.js?v=4.1.0";
+import { konfirmasi, tanya, beritahu } from "./dialog.js?v=4.1.0";
+import { MEREK_UTAMA } from "./config.js?v=4.1.0";
+import { muatSaranTipe, muatSaranWarna } from "./referensi.js?v=4.1.0";
 import {
   rupiah, aman, kabar, pasangFormatUang, bacaAngka,
-} from "./ui.js?v=4.0.0";
+} from "./ui.js?v=4.1.0";
 
 let cache = [];
 
@@ -28,6 +28,29 @@ export async function muatTipe(paksa = false) {
 
 export function tipeDari(id) {
   return cache.find((t) => t.id === id);
+}
+
+// ── Biaya internal (harga modal) ──────────────────────────────
+// Disimpan di tipe_motor/{id}/rahasia/biaya, yang hanya bisa dibaca
+// Superadmin. Dokumen tipe-nya sendiri dibaca semua karyawan, jadi
+// angka modal tidak boleh ada di sana.
+const KOLOM_BIAYA = ["hargaTebusTipe", "biayaKirim", "aksesoris", "lainLain"];
+const refBiaya = (id) => doc(dbase, "tipe_motor", id, "rahasia", "biaya");
+
+export async function pindahkanBiayaTipe() {
+  if (!bolehAkses("laba.lihat")) return;
+  const lama = (await muatTipe(true)).filter((t) =>
+    [...KOLOM_BIAYA, "hargaOffroad"].some((k) => k in t));
+  for (const t of lama) {
+    const batch = writeBatch(dbase);
+    if (KOLOM_BIAYA.some((k) => k in t)) {
+      batch.set(refBiaya(t.id), Object.fromEntries(KOLOM_BIAYA.map((k) => [k, t[k] || 0])));
+    }
+    batch.update(doc(dbase, "tipe_motor", t.id),
+      Object.fromEntries([...KOLOM_BIAYA, "hargaOffroad"].filter((k) => k in t).map((k) => [k, deleteField()])));
+    await batch.commit();
+  }
+  if (lama.length) cache = [];
 }
 
 // ── Katalog publik ────────────────────────────────────────────
@@ -135,7 +158,7 @@ function formTipe(t = {}, saranTipe = [], saranWarna = [], bisaLihatBiayaInterna
       ditambah/dihapus sendiri lewat menu Referensi.</p>
     ${bisaLihatBiayaInternal ? `
     <p class="pemisah">Catatan Biaya Internal
-      <span class="kunci">cuma terlihat Owner</span></p>
+      <span class="kunci">harga modal, khusus Superadmin</span></p>
     <label class="label label--gelap" for="t-tebus">Harga Tebus (standar tipe ini)</label>
     <input class="isian isian--terang" id="t-tebus" inputmode="numeric"
            value="${t.hargaTebusTipe ? Number(t.hargaTebusTipe).toLocaleString("id-ID") : ""}"
@@ -157,21 +180,21 @@ function formTipe(t = {}, saranTipe = [], saranWarna = [], bisaLihatBiayaInterna
                placeholder="Opsional, 0 kalau tidak ada">
       </div>
     </div>
-    <label class="label label--gelap" for="t-lain">Lain-lain</label>
+    <label class="label label--gelap" for="t-lain">Margin / lain-lain</label>
     <input class="isian isian--terang" id="t-lain" inputmode="numeric"
            value="${t.lainLain ? Number(t.lainLain).toLocaleString("id-ID") : ""}"
            placeholder="Opsional, 0 kalau tidak ada">
     <p class="petunjuk">Harga Offroad di bawah dihitung OTOMATIS dari
-      jumlah 4 angka di atas (Harga Tebus + Kirim + Aksesoris + Lain-lain)
+      jumlah 4 angka di atas (Harga Tebus + Kirim + Aksesoris + Margin / lain-lain)
       — tidak diisi manual lagi.</p>
     ` : ""}
 
-    <div class="dua">
-      <div>
+    <div class="${bisaLihatBiayaInternal ? "dua" : ""}">
+      <div ${bisaLihatBiayaInternal ? "" : "hidden"}>
         <label class="label label--gelap" for="t-offroad">Harga Offroad
-          ${bisaLihatBiayaInternal ? `<span class="kunci">otomatis</span>` : ""}</label>
+          <span class="kunci">otomatis</span></label>
         <input class="isian isian--terang" id="t-offroad" inputmode="numeric" readonly
-               value="${t.hargaOffroad ? Number(t.hargaOffroad).toLocaleString("id-ID") : "0"}">
+               value="${bisaLihatBiayaInternal ? Math.max((t.hargaOtr || 0) - (t.bbn || 0), 0).toLocaleString("id-ID") : "0"}">
       </div>
       <div>
         <label class="label label--gelap" for="t-bbn">BBN</label>
@@ -183,7 +206,7 @@ function formTipe(t = {}, saranTipe = [], saranWarna = [], bisaLihatBiayaInterna
       </div>
     </div>
     <label class="label label--gelap" for="t-harga">Harga OTR (jual)
-      <span class="kunci">otomatis: offroad + BBN</span></label>
+      <span class="kunci">${bisaLihatBiayaInternal ? "otomatis: offroad + BBN" : "ditetapkan Superadmin, ikut berubah kalau BBN berubah"}</span></label>
     <input class="isian isian--terang" id="t-harga" inputmode="numeric" readonly
            value="${t.hargaOtr ? Number(t.hargaOtr).toLocaleString("id-ID") : "0"}">
 
@@ -304,8 +327,20 @@ export async function halamanTipe(wadah, hanyaLihat = false) {
       </div>`;
       kabar("Gagal memuat saran Tipe/Warna: " + err.message, "rem");
     }
-    formEl.innerHTML = formTipe(t || {}, saranTipe, saranWarna,
-      bolehAkses("kelola.pengguna"));
+    const superadmin = bolehAkses("laba.lihat");
+    let biaya = {};
+    if (t && superadmin) {
+      try {
+        const s = await getDoc(refBiaya(t.id));
+        if (s.exists()) biaya = s.data();
+      } catch (err) {
+        formEl.innerHTML = "";
+        kabar("Biaya internal gagal dimuat, form tidak dibuka: " + err.message, "rem");
+        return;
+      }
+    }
+    formEl.innerHTML = formTipe({ ...(t || {}), ...biaya }, saranTipe, saranWarna, superadmin);
+    const dasarOtr = Math.max((t?.hargaOtr || 0) - (t?.bbn || 0), 0);
     const offroad = formEl.querySelector("#t-offroad");
     const bbn = formEl.querySelector("#t-bbn");
     const tebus = formEl.querySelector("#t-tebus");
@@ -319,7 +354,7 @@ export async function halamanTipe(wadah, hanyaLihat = false) {
     // Offroad + BBN — dibaca dari NILAI YANG SEDANG TAMPIL di kotak
     // Offroad, apa pun cara kotak itu terisi.
     function hitungOtr() {
-      otr.value = (bacaAngka(offroad) + bacaAngka(bbn)).toLocaleString("id-ID");
+      otr.value = ((superadmin ? bacaAngka(offroad) : dasarOtr) + bacaAngka(bbn)).toLocaleString("id-ID");
     }
     bbn.addEventListener("input", hitungOtr);
 
@@ -355,21 +390,15 @@ export async function halamanTipe(wadah, hanyaLihat = false) {
       return;
     }
     const bbn = bacaAngka(formEl.querySelector("#t-bbn"));
-    // Field biaya internal cuma ada di form kalau Owner — kalau
-    // Admin yang submit, elemennya tidak ada sama sekali di DOM,
-    // jadi dijaga null-safe (pakai nilai lama yang tersimpan).
-    const elTebus = formEl.querySelector("#t-tebus");
-    const elKirim = formEl.querySelector("#t-kirim");
-    const elAksesoris = formEl.querySelector("#t-aksesoris");
-    const elLain = formEl.querySelector("#t-lain");
-    const hargaTebusTipe = elTebus ? bacaAngka(elTebus) : (sedangDiubah?.hargaTebusTipe || 0);
-    const biayaKirim = elKirim ? bacaAngka(elKirim) : (sedangDiubah?.biayaKirim || 0);
-    const aksesoris = elAksesoris ? bacaAngka(elAksesoris) : (sedangDiubah?.aksesoris || 0);
-    const lainLain = elLain ? bacaAngka(elLain) : (sedangDiubah?.lainLain || 0);
-    // Offroad SELALU dihitung ulang di sini dari komponen internal
-    // (bukan dipercaya dari nilai kotak readonly-nya) — supaya tidak
-    // bisa diakali walau kotak readonly itu somehow diutak-atik.
-    const hargaOffroad = hargaTebusTipe + biayaKirim + aksesoris + lainLain;
+    // Kotak biaya hanya ada di form Superadmin. Kalau Admin yang menyimpan,
+    // bagian offroad dari harga jual lama dipertahankan apa adanya.
+    const kotak = { hargaTebusTipe: "#t-tebus", biayaKirim: "#t-kirim", aksesoris: "#t-aksesoris", lainLain: "#t-lain" };
+    const biaya = formEl.querySelector("#t-tebus")
+      ? Object.fromEntries(KOLOM_BIAYA.map((k) => [k, bacaAngka(formEl.querySelector(kotak[k]))])) : null;
+    const lama = sedangDiubah || {};
+    const jumlahBiaya = biaya ? KOLOM_BIAYA.reduce((s, k) => s + biaya[k], 0) : 0;
+    // Tipe lama yang belum punya rincian biaya: harga jualnya tidak di-nol-kan.
+    const hargaOffroad = jumlahBiaya || Math.max((lama.hargaOtr || 0) - (lama.bbn || 0), 0);
     const data = {
       merek, tipe,
       varian: formEl.querySelector("#t-varian").value.trim(),
@@ -377,10 +406,7 @@ export async function halamanTipe(wadah, hanyaLihat = false) {
       transmisi: formEl.querySelector("#t-transmisi").value.trim(),
       warna: formEl.querySelector("#t-warna").value
         .split(",").map((s) => s.trim()).filter(Boolean),
-      hargaOffroad,
       bbn,
-      // Catatan biaya internal — dipakai buat hitung hargaOffroad di atas.
-      hargaTebusTipe, biayaKirim, aksesoris, lainLain,
       // Harga jual = Offroad (hasil hitungan) + BBN.
       hargaOtr: hargaOffroad + bbn,
       mewah: false,
@@ -394,7 +420,10 @@ export async function halamanTipe(wadah, hanyaLihat = false) {
         ? doc(dbase, "tipe_motor", id)
         : doc(collection(dbase, "tipe_motor"));
       if (!id) Object.assign(data, tandaBaru(), { jumlahReady: 0 });
-      await setDoc(ref, data, { merge: true });
+      const batch = writeBatch(dbase);
+      batch.set(ref, data, { merge: true });
+      if (biaya) batch.set(refBiaya(ref.id), biaya);
+      await batch.commit();
       await catat(id ? "tipe_diubah" : "tipe_ditambah", {
         koleksi: "tipe_motor", docId: ref.id,
         ringkas: `${merek} ${tipe}`,
@@ -453,6 +482,7 @@ export async function halamanTipe(wadah, hanyaLihat = false) {
         kabar("Password salah. Penghapusan dibatalkan.", "rem");
         return;
       }
+      await deleteDoc(refBiaya(t.id));
       await deleteDoc(doc(dbase, "tipe_motor", t.id));
       await catat("tipe_dihapus", {
         koleksi: "tipe_motor", docId: t.id, ringkas: nama,

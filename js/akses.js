@@ -10,9 +10,9 @@
 // dicoba, tidak langsung mengunci siapa pun sebelum owner benar-
 // benar menyimpan sesuatu.
 
-import { dbase, doc, getDoc, setDoc, serverTimestamp, catat } from "./db.js?v=4.0.0";
-import { bolehAkses } from "./auth.js?v=4.0.0";
-import { aman, kabar } from "./ui.js?v=4.0.0";
+import { dbase, doc, getDoc, setDoc, serverTimestamp, catat } from "./db.js?v=4.1.0";
+import { bolehAkses } from "./auth.js?v=4.1.0";
+import { aman, kabar } from "./ui.js?v=4.1.0";
 
 let override = null; // null = belum dimuat sama sekali
 let sudahDimuat = false;
@@ -49,9 +49,11 @@ async function simpanAkses(peran, daftarKode) {
 }
 
 const PERAN_DIATUR = [
+  { kunci: "owner", label: "Superadmin", tetap: true },
   { kunci: "admin", label: "Admin" },
   { kunci: "sales", label: "Sales" },
   { kunci: "kasir", label: "Kasir" },
+  { kunci: "biro_jasa", label: "Biro Jasa", tetap: true },
 ];
 
 export async function halamanAkses(wadah, PERAN) {
@@ -64,18 +66,13 @@ export async function halamanAkses(wadah, PERAN) {
 
   await muatAksesKustom(true);
   let peranAktif = "admin";
+  const KHUSUS = new Set(["DSH-01", "SYS-12", "SYS-14", "SYS-03", "SYS-09", "SYS-17", "SYS-10", "SYS-11", "SYS-13"]);
 
   wadah.innerHTML = `<section class="lembar">
     <div class="lembar-atas"><h2 class="judul">Panel Akses</h2></div>
-    <p class="petunjuk">Atur menu apa saja yang boleh dilihat &amp; dibuka tiap
-      peran. Owner sendiri selalu akses penuh dan tidak diatur di sini.
-      Peran yang belum pernah disimpan di sini tetap pakai pengaturan
-      bawaan — aman dicoba dulu sebelum disimpan.</p>
-    <p class="petunjuk">Panel ini cuma bisa <b>menyembunyikan</b> menu yang
-      sudah ada di peran itu, bukan meminjam menu dari peran lain (mis.
-      Sales tidak bisa diberi akses Master Rekening lewat sini, karena itu
-      memang bukan bagian menu bawaan Sales).</p>
-
+    <p class="petunjuk">Hilangkan centang untuk menyembunyikan menu dari suatu
+      peran. Superadmin selalu akses penuh dan tidak bisa dibatasi. Menu
+      bertanda "khusus Superadmin" tidak bisa diberikan ke peran lain.</p>
     <label class="pilihan" style="margin:10px 0">
       <input type="checkbox" id="gembok-akses">
       <span><b>Buka kunci untuk mengedit.</b> Terkunci secara default
@@ -83,8 +80,8 @@ export async function halamanAkses(wadah, PERAN) {
     </label>
 
     <div class="chip-baris" id="tab-peran">
-      ${PERAN_DIATUR.map((p, i) => `<button type="button"
-          class="chip ${i === 0 ? "aktif" : ""}" data-peran="${p.kunci}">
+      ${PERAN_DIATUR.map((p) => `<button type="button"
+          class="chip ${p.kunci === "admin" ? "aktif" : ""}" data-peran="${p.kunci}">
           ${aman(p.label)}</button>`).join("")}
     </div>
 
@@ -114,43 +111,36 @@ export async function halamanAkses(wadah, PERAN) {
   }
 
   function gambarChecklist() {
-    // Daftar per peran diambil dari MENU BAWAAN peran itu sendiri —
-    // Panel Akses cuma bisa MENYEMBUNYIKAN dari yang sudah ada,
-    // bukan meminjam menu dari peran lain. Kalau peran tertentu
-    // butuh menu yang sekarang cuma ada di peran lain, itu perlu
-    // diubah di kode (roles.js), bukan lewat panel ini.
-    const semuaButirPeran = [];
-    PERAN[peranAktif].menu.forEach((g) => {
-      g.butir.forEach((b) => {
-        if (b.kode) semuaButirPeran.push({ kode: b.kode, label: b.label, grup: g.grup });
-      });
-    });
-
+    // Semua menu aplikasi ditampilkan, supaya jelas apa yang dimiliki dan
+    // tidak dimiliki peran ini. Yang bisa diubah hanya menu bawaannya:
+    // di luar itu server (firestore.rules) memang menolak.
+    const tetap = PERAN_DIATUR.find((p) => p.kunci === peranAktif).tetap;
+    const milik = new Map(PERAN[peranAktif].menu.flatMap((g) => g.butir.map((b) => [b.kode, b])));
     const aktifSet = kodeAktifUntuk(peranAktif);
-    const perGrup = {};
-    semuaButirPeran.forEach((b) => {
-      (perGrup[b.grup] = perGrup[b.grup] || []).push(b);
-    });
-    checklistEl.innerHTML = Object.keys(perGrup).length
-      ? Object.entries(perGrup).map(([grup, butir]) => `
-        <div class="pemisah">${aman(grup)}</div>
-        ${butir.map((b) => `
-          <label class="pilihan" style="display:flex;margin:4px 0">
-            <input type="checkbox" data-kode="${aman(b.kode)}"
-                   ${aktifSet.has(b.kode) ? "checked" : ""} disabled>
-            <span>${aman(b.label)}</span>
-          </label>`).join("")}
-      `).join("")
-      : `<p class="hampa">Peran ini belum punya menu bawaan.</p>`;
+    checklistEl.innerHTML = `${tetap ? `<p class="petunjuk">${peranAktif === "owner"
+        ? "Akses penuh ke semua menu, termasuk harga modal dan profit."
+        : "Akses Biro Jasa tetap: hanya berkas yang ditugaskan ke mereka."}</p>` : ""}` +
+      PERAN.owner.menu.map((g) => `<div class="pemisah">${aman(g.grup)}</div>
+        ${g.butir.map((b) => {
+          const punya = milik.has(b.kode);
+          const selalu = punya && ["Inbox", "Beranda"].includes(g.grup);
+          const bebas = punya && !tetap && !selalu;
+          return `<label class="akses-baris">
+            <input type="checkbox" ${bebas ? `data-kode="${aman(b.kode)}"` : ""}
+              ${punya && (tetap || selalu || aktifSet.has(b.kode)) ? "checked" : ""} disabled>
+            <span>${aman(punya ? milik.get(b.kode).label : b.label)}</span>
+            <small>${punya ? (selalu && !tetap ? "selalu tampil" : "")
+              : KHUSUS.has(b.kode) ? "khusus Superadmin" : "tidak tersedia untuk peran ini"}</small></label>`;
+        }).join("")}`).join("");
     terapkanKunci();
   }
 
   function terapkanKunci() {
     const buka = gembokEl.checked;
-    checklistEl.querySelectorAll("input[type=checkbox]")
-      .forEach((i) => (i.disabled = !buka));
-    tombolSimpan.disabled = !buka;
-    tombolReset.disabled = !buka;
+    const ada = checklistEl.querySelectorAll("input[data-kode]");
+    ada.forEach((i) => (i.disabled = !buka));
+    tombolSimpan.disabled = !buka || !ada.length;
+    tombolReset.disabled = !buka || !ada.length;
   }
 
   gembokEl.addEventListener("change", terapkanKunci);
@@ -165,7 +155,7 @@ export async function halamanAkses(wadah, PERAN) {
   });
 
   tombolSimpan.addEventListener("click", async () => {
-    const dipilih = [...checklistEl.querySelectorAll("input[type=checkbox]:checked")]
+    const dipilih = [...checklistEl.querySelectorAll("input[data-kode]:checked")]
       .map((i) => i.dataset.kode);
     if (!dipilih.length) {
       kabar("Pilih minimal satu menu — kalau kosong, peran ini tidak bisa " +

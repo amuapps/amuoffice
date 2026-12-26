@@ -7,20 +7,20 @@
 
 import {
   dbase, collection, doc, getDoc, getDocs, query, where, orderBy, limit, writeBatch,
-} from "./db.js?v=4.0.0";
-import { sesi, bolehAkses } from "./auth.js?v=4.0.0";
-import { aman, tanggal, kabar, kunciHari, keTanggal, pasangHurufBesar } from "./ui.js?v=4.0.0";
-import { tanya } from "./dialog.js?v=4.0.0";
-import { bukaPanel } from "./panel.js?v=4.0.0";
-import { muatBiro, biroAktif, biroDari } from "./biro.js?v=4.0.0";
-import { muatLeasing, leasingDari } from "./leasing.js?v=4.0.0";
-import { sudahLunas } from "./cetak.js?v=4.0.0";
-import { muatRiwayatDokumen, htmlRiwayatDokumen } from "./log.js?v=4.0.0";
-import { JENIS, BERKAS, ARAH, STATUS_BAST, namaDokumen, tampilBast } from "./bast.js?v=4.0.0";
+} from "./db.js?v=4.1.0";
+import { sesi, bolehAkses } from "./auth.js?v=4.1.0";
+import { aman, tanggal, kabar, kunciHari, keTanggal, pasangHurufBesar } from "./ui.js?v=4.1.0";
+import { tanya } from "./dialog.js?v=4.1.0";
+import { bukaPanel } from "./panel.js?v=4.1.0";
+import { muatBiro, biroAktif, biroDari } from "./biro.js?v=4.1.0";
+import { muatLeasing, leasingDari } from "./leasing.js?v=4.1.0";
+import { sudahLunas } from "./cetak.js?v=4.1.0";
+import { muatRiwayatDokumen, htmlRiwayatDokumen } from "./log.js?v=4.1.0";
+import { JENIS, BERKAS, ARAH, STATUS_BAST, namaDokumen, tampilBast } from "./bast.js?v=4.1.0";
 import {
-  DI_BIRO, BERKAS_DI_ADMIN, identitas, dokumenBaru, serahkanBerkas, serahkanDokumen,
+  DI_BIRO, BERKAS_DI_ADMIN, identitas, dokumenBaru, isKredit, serahkanBerkas, serahkanDokumen,
   terimaBast, batalkanBast, keluarkanDokumen, tarikBerkas, kembalikanKeBiro, simpanProgres,
-} from "./serah.js?v=4.0.0";
+} from "./serah.js?v=4.1.0";
 
 const st = (dok, k) => dok[`${k}Status`] || "belum";
 const PER_HALAMAN = 60;
@@ -71,6 +71,11 @@ export function tahapAdmin({ t, dok }) {
   if (st(dok, "bpkb") === "dikonfirmasi" && dok.kredit) h.add("leasing");
   if (s.every((x) => x === "keluar")) h.add("selesai");
   return h;
+}
+// Yang boleh diserahkan ke konsumen saat ini.
+function dokumenKonsumen({ t, dok }) {
+  return JENIS.filter(([k]) => st(dok, k) === "dikonfirmasi" &&
+    (k !== "bpkb" || (!isKredit(t) && !dok.kredit && sudahLunas(t))));
 }
 function tahapBiro({ dok }) {
   const h = new Set();
@@ -365,7 +370,13 @@ export async function halamanDokumen(wadah) {
       if (dok.biroJasaNama && tahap !== "siap") tanda.push([dok.biroJasaNama, "batal"]);
     }
     const terkunci = biroSaya && dok.spkBatal;
-    const aksi = terkunci ? null : AKSI[tahap];
+    let aksi = terkunci ? null : AKSI[tahap];
+    if (tahap === "konsumen") {
+      const boleh = dokumenKonsumen(x);
+      if (!dok.kredit && st(dok, "bpkb") === "dikonfirmasi" && !sudahLunas(t)) tanda.push(["BPKB ditahan sampai lunas", "belum"]);
+      // Kredit: tombolnya menyebut STNK/plat saja, BPKB lewat "BPKB ke leasing".
+      aksi = boleh.length ? [dok.kredit ? "Serahkan STNK / plat" : aksi[0], aksi[1]] : null;
+    }
     const pilih = !terkunci && BISA_BANYAK.includes(tahap) && !(tahap === "biro" && dok.berkasStatus !== "dikonfirmasi");
     return `<article class="dok-baris ${terpilih.has(x.id) ? "dok-baris--pilih" : ""}">
       ${pilih ? `<label class="dok-cek"><input type="checkbox" class="d-pilih" value="${x.id}"
@@ -565,17 +576,19 @@ export async function halamanDokumen(wadah) {
   function panelKonsumen(x) {
     const { t, dok } = x;
     const lunas = sudahLunas(t);
-    const bisa = JENIS.filter(([k]) => st(dok, k) === "dikonfirmasi" && !(k === "bpkb" && dok.kredit));
-    const kunciBpkb = !lunas && sesi.peran !== "owner";
+    // BPKB hanya ditawarkan untuk cash yang sudah lunas; kredit tidak pernah.
+    const bisa = dokumenKonsumen(x);
+    const bpkbTahan = !dok.kredit && !lunas && st(dok, "bpkb") === "dikonfirmasi";
+    if (!bisa.length) { kabar("BPKB ditahan sampai SPK ini lunas.", "rem"); return; }
     bukaPanel({
       judul: "Serahkan ke konsumen", sub: `${dok.pembeliNama} · ${dok.spkNo}`,
       isi: `
         <fieldset class="cek-grup"><legend>Dokumen yang diambil</legend>
-          ${bisa.map(([k, l]) => cekBaris("ks-dok", k, l, !(k === "bpkb" && !lunas),
+          ${bisa.map(([k, l]) => cekBaris("ks-dok", k, l, true,
             aman((k === "bpkb" ? dok.noBpkb : dok.noPolisi) || ""))).join("")}
         </fieldset>
-        ${!dok.kredit && !lunas ? `<p class="peringatan">SPK ini belum lunas.${bisa.some(([k]) => k === "bpkb")
-          ? ` BPKB ${kunciBpkb ? "baru bisa diserahkan setelah lunas." : "sebaiknya ditahan sampai lunas."}` : ""}</p>` : ""}
+        ${!dok.kredit && !lunas ? `<p class="peringatan">SPK ini belum lunas.${
+          bpkbTahan ? " BPKB ditahan dan baru bisa diserahkan setelah lunas." : ""}</p>` : ""}
         ${dok.kredit ? `<p class="petunjuk">Penjualan kredit: BPKB diserahkan ke ${aman(dok.leasingNama || "leasing")}, bukan ke konsumen.</p>` : ""}
         <label class="label" for="ks-hub">Diambil oleh</label>
         <select class="isian" id="ks-hub">
@@ -592,7 +605,6 @@ export async function halamanDokumen(wadah) {
       oke: "Setuju & terbitkan BAST",
       pasang(el) {
         pasangHurufBesar(el.querySelector("#ks-nama"));
-        if (kunciBpkb) { const b = el.querySelector('input[value="bpkb"]'); if (b) b.disabled = true; }
         el.querySelector("#ks-hub").addEventListener("change", (e) => {
           const sendiri = e.target.value === "Pembeli";
           el.querySelector("#ks-nama").value = sendiri ? dok.pembeliNama : "";
@@ -885,6 +897,6 @@ export async function halamanDokumen(wadah) {
     await muat();
   } catch (err) {
     daftarEl.innerHTML = `<div class="hampa"><p><b>Data dokumen gagal dimuat.</b></p><p>${aman(err.message)}</p>
-      ${err.code === "permission-denied" ? `<p>Kemungkinan firestore.rules versi 4.0.0 belum di-Publish di Firebase Console.</p>` : ""}</div>`;
+      ${err.code === "permission-denied" ? `<p>Kemungkinan firestore.rules terbaru belum di-Publish di Firebase Console.</p>` : ""}</div>`;
   }
 }

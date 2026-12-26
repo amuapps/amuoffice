@@ -5,17 +5,17 @@ import {
   dbase, collection, doc, getDoc, getDocs, setDoc, deleteDoc, query, where,
   orderBy, limit, writeBatch, serverTimestamp, increment, pakaiNilaiUnik,
   sertakanLog, tandaBaru, catat, runTransaction,
-} from "./db.js?v=4.0.0";
-import { bolehAkses, sesi } from "./auth.js?v=4.0.0";
-import { PERAN } from "./roles.js?v=4.0.0";
-import { muatTipe, tipeDari, sinkronKatalog } from "./tipe.js?v=4.0.0";
-import { pecahHarga } from "./config.js?v=4.0.0";
-import { beritahu } from "./dialog.js?v=4.0.0";
-import { muatSupplier, supplierAktif } from "./supplier.js?v=4.0.0";
-import { beriTahuSemuaOwner } from "./notifikasi.js?v=4.0.0";
-import { hitungTotalDibayar, hargaEfektif } from "./cetak.js?v=4.0.0";
+} from "./db.js?v=4.1.0";
+import { bolehAkses, sesi } from "./auth.js?v=4.1.0";
+import { PERAN } from "./roles.js?v=4.1.0";
+import { muatTipe, tipeDari, sinkronKatalog } from "./tipe.js?v=4.1.0";
+import { pecahHarga } from "./config.js?v=4.1.0";
+import { beritahu } from "./dialog.js?v=4.1.0";
+import { muatSupplier, supplierAktif } from "./supplier.js?v=4.1.0";
+import { beriTahuSemuaOwner } from "./notifikasi.js?v=4.1.0";
+import { hitungTotalDibayar, hargaEfektif } from "./cetak.js?v=4.1.0";
 import {
-  rupiah, aman, kabar, tanggal, pasangFormatUang, bacaAngka, pasangBersihkanKode, kunciHari } from "./ui.js?v=4.0.0";
+  rupiah, aman, kabar, tanggal, pasangFormatUang, bacaAngka, pasangBersihkanKode, kunciHari } from "./ui.js?v=4.1.0";
 
 // No. Rangka & No. Mesin sering diketik dengan spasi yang tidak
 // konsisten (mis. "MD17M 5027277" vs "MD17M5027277") — kalau cuma
@@ -131,12 +131,12 @@ function formUnit(daftarTipe, bisaLihatHarga, daftarSupplier) {
     ${
       bisaLihatHarga
         ? `<label class="label label--gelap" for="u-tebus">Harga tebus
-             <span class="kunci">terkunci</span></label>
+             <span class="kunci">harga modal, khusus Superadmin</span></label>
            <input class="isian isian--terang" id="u-tebus" inputmode="numeric"
                   placeholder="39.800.000">
-           <p class="petunjuk">Hanya owner dan admin yang bisa melihat angka
-             ini. Disimpan terpisah dari data unit.</p>`
-        : ""
+           <p class="petunjuk">Hanya Superadmin yang bisa melihat dan mengisi
+             angka ini. Disimpan terpisah dari data unit.</p>`
+        : `<p class="petunjuk">Harga modal unit ini diisi Superadmin.</p>`
     }
 
     <div class="aksi">
@@ -146,6 +146,9 @@ function formUnit(daftarTipe, bisaLihatHarga, daftarSupplier) {
     </div>
   </form>`;
 }
+
+let saringAwal = null;
+export function aturSaringStok(s) { saringAwal = s; }
 
 export async function halamanStok(wadah) {
   const bisaUbah = bolehAkses("stok.ubah");
@@ -169,6 +172,7 @@ export async function halamanStok(wadah) {
       <button class="chip" data-status="booked">Dipesan</button>
       <button class="chip" data-status="terjual">Terjual</button>
       <button class="chip" data-status="dichannel">Di Channel</button>
+      ${bisaLihatHarga ? `<button class="chip" data-status="tanpamodal">Modal belum diisi</button>` : ""}
     </div>
 
     <div id="panel-filter-unit" class="lembar" style="margin-top:10px" hidden>
@@ -224,7 +228,9 @@ export async function halamanStok(wadah) {
   const filterDariEl = wadah.querySelector("#f-dari");
   const filterSampaiEl = wadah.querySelector("#f-sampai");
   const filterUrutEl = wadah.querySelector("#f-urut");
-  let status = "semua";
+  let status = saringAwal || "semua";
+  saringAwal = null;
+  wadah.querySelectorAll("#saring .chip").forEach((c) => c.classList.toggle("aktif", c.dataset.status === status));
   let unitSemua = [];   // hasil query Firestore (cuma disaring status)
   let unitTampil = [];  // unitSemua setelah disaring tipe/warna/tanggal/urutan
 
@@ -325,7 +331,7 @@ export async function halamanStok(wadah) {
     // warna, tanggal) disaring di aplikasi lewat terapkanFilterLokal().
     // "Di Channel" bukan status — itu LOKASI. Ambil semua lalu saring
     // unit yang lokasiId-nya terisi (stoknya tetap dihitung Ready).
-    const snap = (status === "semua" || status === "dichannel")
+    const snap = ["semua", "dichannel", "tanpamodal"].includes(status)
       ? await getDocs(query(collection(dbase, "units"), limit(3000)))
       : await getDocs(query(
           collection(dbase, "units"),
@@ -334,6 +340,7 @@ export async function halamanStok(wadah) {
         ));
     unitSemua = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
       .filter((u) => status !== "dichannel" || !!u.lokasiId)
+      .filter((u) => status !== "tanpamodal" || u.modalTerisi === false)
       .sort((a, b) => (b.dibuatPada?.seconds || 0) - (a.dibuatPada?.seconds || 0));
     terapkanFilterLokal();
   }
@@ -463,6 +470,8 @@ export async function halamanStok(wadah) {
         supplierNama: supplierTerpilih ? supplierTerpilih.nama : null,
         tglMasuk: new Date(formEl.querySelector("#u-tgl").value),
         status: "ready",
+        // Hanya penanda sudah/belum, angkanya ada di subdokumen rahasia.
+        modalTerisi: bisaLihatHarga && bacaAngka(formEl.querySelector("#u-tebus")) > 0,
         ...tandaBaru(),
       });
 
@@ -630,6 +639,7 @@ export async function halamanStok(wadah) {
             hargaTebus: tebus, dpp: p.dpp, ppnMasukan: p.ppn,
             dicatatPada: serverTimestamp(),
           }, { merge: true });
+          dataBaru.modalTerisi = true;
         } catch (err) {
           kabar("Gagal menyimpan harga tebus: " + err.message, "rem");
         }
@@ -718,7 +728,7 @@ export async function halamanStok(wadah) {
     // Perbaiki data transfer v3.16.1 (status "transfer" + stok
     // berkurang) → Ready lagi, lokasi tetap di channel-nya.
     try {
-      const { migrasiStatusTransfer } = await import("./transfer.js?v=4.0.0");
+      const { migrasiStatusTransfer } = await import("./transfer.js?v=4.1.0");
       const n = await migrasiStatusTransfer();
       if (n) kabar(`${n} unit di Channel dipulihkan: status Ready & stok dikembalikan.`, "netral");
     } catch { /* tidak menghalangi halaman */ }

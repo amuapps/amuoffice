@@ -4,7 +4,7 @@
 // persetujuan. Tidak ada password: identitas yang menyetujui diambil
 // dari akun yang sedang login dan dicatat server.
 
-import { aman } from "./ui.js?v=4.0.0";
+import { aman } from "./ui.js?v=4.1.0";
 
 let tutupAktif = null;
 

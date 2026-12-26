@@ -1460,3 +1460,18 @@ select.isian {
 .masuk-form .tombol--utama { margin-top: 18px; min-height: 46px; }
 #tombol-lupa-sandi { border-color: transparent; background: none; color: var(--biru-tua); }
 .petunjuk + .chip-baris { margin-top: 14px; }
+
+/* Pemisah menu di panel kiri */
+.nav-grup-wadah { margin: 0; padding: 6px 0 8px; border-bottom: 1px solid rgba(255,255,255,.34); }
+.nav-grup-wadah:last-child { border-bottom: 0; }
+.nav-grup-nama { color: #FFDC7A; font-weight: 700; font-size: 12.5px; }
+.nav-butir-isi { gap: 0; }
+.nav-butir + .nav-butir { border-top: 1px solid rgba(255,255,255,.15); }
+.nav-butir { border-radius: 0; }
+.nav-butir:hover { border-radius: var(--r); }
+.nav-butir.aktif, .nav-butir.aktif + .nav-butir { border-top-color: transparent; }
+.nav-butir.aktif { border-radius: var(--r); }
+.sisi-merek { border-bottom: 1px solid rgba(255,255,255,.34); }
+.akses-baris { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--garis-2); }
+.akses-baris input { width: 19px; height: 19px; accent-color: var(--biru); }
+.akses-baris small { margin-left: auto; color: var(--abu); font-size: 12.5px; }

@@ -1,11 +1,13 @@
 // beranda.js — "Tugas Hari Ini" untuk Owner & Admin: apa saja yang
 // menunggu dikerjakan, langsung ke tempat mengerjakannya.
 
-import { dbase, collection, getDocs, query, where } from "./db.js?v=4.0.0";
-import { sesi } from "./auth.js?v=4.0.0";
-import { aman, tanggal, rupiah } from "./ui.js?v=4.0.0";
-import { sudahLunas, hargaEfektif, hitungTotalDibayar } from "./cetak.js?v=4.0.0";
-import { muatDaftarDokumen, tahapAdmin, aturTahapAwal } from "./dokumen.js?v=4.0.0";
+import { dbase, collection, getDocs, query, where } from "./db.js?v=4.1.0";
+import { sesi } from "./auth.js?v=4.1.0";
+import { SHOWROOM } from "./config.js?v=4.1.0";
+import { aturSaringStok } from "./stok.js?v=4.1.0";
+import { aman, tanggal, rupiah } from "./ui.js?v=4.1.0";
+import { sudahLunas, hargaEfektif, hitungTotalDibayar } from "./cetak.js?v=4.1.0";
+import { muatDaftarDokumen, tahapAdmin, aturTahapAwal } from "./dokumen.js?v=4.1.0";
 
 export async function halamanBeranda(wadah) {
   const owner = sesi.peran === "owner";
@@ -14,11 +16,12 @@ export async function halamanBeranda(wadah) {
       <a class="tombol tombol--isi" href="#/spk">SPK baru</a></div>
     <div id="b-isi"><p class="hampa">Memuat…</p></div></section>`;
   const el = wadah.querySelector("#b-isi");
-  let baris, menunggu = 0;
+  let baris, menunggu = 0, tanpaModal = 0;
   try {
     baris = await muatDaftarDokumen();
     if (owner) {
       menunggu = (await getDocs(query(collection(dbase, "pengajuan"), where("status", "==", "menunggu")))).size;
+      tanpaModal = (await getDocs(query(collection(dbase, "units"), where("modalTerisi", "==", false)))).size;
     }
   } catch (err) {
     el.innerHTML = `<div class="hampa"><p><b>Data gagal dimuat.</b></p><p>${aman(err.message)}</p></div>`;
@@ -35,8 +38,10 @@ export async function halamanBeranda(wadah) {
   // [jumlah, tugas, keterangan, rute, tahap]
   const tugas = [
     owner && [menunggu, "Putuskan pengajuan", "Diskon, cashback, atau perubahan data dari karyawan", "#/persetujuan"],
+    owner && [SHOWROOM.alamat && SHOWROOM.telepon ? 0 : 1, "Lengkapi profil perusahaan", "Alamat dan telepon belum ada di kop dokumen cetak", "#/perusahaan"],
+    owner && [tanpaModal, "Isi harga modal unit", "Unit baru dari Admin, profitnya belum bisa dihitung", "#/stok", "tanpamodal"],
     [n("terima"), "Setujui dokumen dari Biro Jasa", "STNK, plat, atau BPKB sudah diserahkan biro", "#/dokumen", "terima"],
-    [n("konsumen"), "Serahkan dokumen ke konsumen", "STNK, plat, atau BPKB cash sudah di Admin", "#/dokumen", "konsumen"],
+    [n("konsumen"), "Serahkan dokumen ke konsumen", "Dokumen sudah di Admin. BPKB cash menunggu lunas", "#/dokumen", "konsumen"],
     [n("leasing"), "Serahkan BPKB ke leasing", "BPKB penjualan kredit sudah di Admin", "#/dokumen", "leasing"],
     [n("batal"), "Tarik berkas SPK batal", "SPK dibatalkan, dokumennya masih beredar", "#/dokumen", "batal"],
     [belumFaktur, "Ajukan faktur", "Unit sudah ada, faktur belum diajukan", "#/faktur"],
@@ -64,5 +69,5 @@ export async function halamanBeranda(wadah) {
         : t.kuitansiTercetak ? "DP" : "Belum ada kuitansi"}</span></div>`).join("")}</div>`
       : `<p class="petunjuk">Belum ada SPK.</p>`}`;
   el.querySelectorAll("[data-tahap]").forEach((a) =>
-    a.addEventListener("click", () => aturTahapAwal(a.dataset.tahap)));
+    a.addEventListener("click", () => (a.dataset.tahap === "tanpamodal" ? aturSaringStok("tanpamodal") : aturTahapAwal(a.dataset.tahap))));
 }

@@ -8,16 +8,16 @@
 // aplikasi utama (sidebar, tab, dsb).
 
 import { dbase, doc, getDoc, setDoc, updateDoc, serverTimestamp, catat,
-  nomorKuitansiSpk } from "./db.js?v=4.0.0";
-import { SHOWROOM, SYARAT_SPK, MASA_BERLAKU_SPK, DP_MINIMUM } from "./config.js?v=4.0.0";
-import { rupiah, terbilang, aman, tanggal, kunciHari } from "./ui.js?v=4.0.0";
-import { rekeningDari, muatRekening } from "./rekening.js?v=4.0.0";
-import { leasingDari, muatLeasing } from "./leasing.js?v=4.0.0";
-import { konfirmasi, tanya } from "./dialog.js?v=4.0.0";
-import { konfirmasiPassword, bolehAkses, sesi } from "./auth.js?v=4.0.0";
-import { muatTipe, tipeDari } from "./tipe.js?v=4.0.0";
-import { buatNotifikasi } from "./notifikasi.js?v=4.0.0";
-import { kabar } from "./ui.js?v=4.0.0";
+  nomorKuitansiSpk } from "./db.js?v=4.1.0";
+import { SHOWROOM, SYARAT_SPK, MASA_BERLAKU_SPK, DP_MINIMUM } from "./config.js?v=4.1.0";
+import { rupiah, terbilang, aman, tanggal, kunciHari } from "./ui.js?v=4.1.0";
+import { rekeningDari, muatRekening } from "./rekening.js?v=4.1.0";
+import { leasingDari, muatLeasing } from "./leasing.js?v=4.1.0";
+import { konfirmasi, tanya } from "./dialog.js?v=4.1.0";
+import { konfirmasiPassword, bolehAkses, sesi } from "./auth.js?v=4.1.0";
+import { muatTipe, tipeDari } from "./tipe.js?v=4.1.0";
+import { buatNotifikasi } from "./notifikasi.js?v=4.1.0";
+import { kabar } from "./ui.js?v=4.1.0";
 
 function baris(label, isi) {
   return `<tr><td class="c-label">${label}</td>
@@ -379,7 +379,7 @@ export async function cetakSpk(t) {
         <img class="c-kop-logo" src="${location.origin}/logo.png" alt="">
         <div>
           <p class="c-pt">${aman(SHOWROOM.nama)}</p>
-          <p class="c-kecil">${aman(SHOWROOM.alamat || "")}</p>
+          <p class="c-kecil">${aman([SHOWROOM.alamat, SHOWROOM.kota].filter(Boolean).join(", "))}</p>
           <p class="c-kecil">${aman(SHOWROOM.telepon || "")}
             ${SHOWROOM.npwp ? " · NPWP " + aman(SHOWROOM.npwp) : ""}</p>
         </div>
@@ -557,7 +557,7 @@ function satuPengajuanFaktur(t, unit, namaSalesTampil, leasing) {
         <img class="c-kop-logo" src="${location.origin}/logo.png" alt="">
         <div>
           <p class="c-pt">${aman(SHOWROOM.nama)}</p>
-          <p class="c-kecil">${aman(SHOWROOM.alamat || "")}</p>
+          <p class="c-kecil">${aman([SHOWROOM.alamat, SHOWROOM.kota].filter(Boolean).join(", "))}</p>
           <p class="c-kecil">${aman(SHOWROOM.telepon || "")}
             ${SHOWROOM.npwp ? " · NPWP " + aman(SHOWROOM.npwp) : ""}</p>
         </div>
@@ -708,7 +708,7 @@ export async function cetakTagihanLeasing(t) {
         <img class="c-kop-logo" src="${location.origin}/logo.png" alt="">
         <div>
           <p class="c-pt">${aman(SHOWROOM.nama)}</p>
-          <p class="c-kecil">${aman(SHOWROOM.alamat || "")}</p>
+          <p class="c-kecil">${aman([SHOWROOM.alamat, SHOWROOM.kota].filter(Boolean).join(", "))}</p>
           <p class="c-kecil">${aman(SHOWROOM.telepon || "")}
             ${SHOWROOM.npwp ? " · NPWP " + aman(SHOWROOM.npwp) : ""}</p>
         </div>
@@ -1229,7 +1229,7 @@ export async function cetakTagihanLeasingBatch(daftar) {
           <img class="c-kop-logo" src="${location.origin}/logo.png" alt="">
           <div>
             <p class="c-pt">${aman(SHOWROOM.nama)}</p>
-            <p class="c-kecil">${aman(SHOWROOM.alamat || "")}</p>
+            <p class="c-kecil">${aman([SHOWROOM.alamat, SHOWROOM.kota].filter(Boolean).join(", "))}</p>
           </div>
         </div>
         <table class="c-nomor">${baris("No. SPK", t.spkNo)}</table>
@@ -1742,7 +1742,7 @@ function satuKuitansi(t, unit, entri, totalSetelah, namaSalesTampil) {
           <img class="k-kop-logo" src="${location.origin}/logo.png" alt="">
           <div>
             <p class="k-pt">${aman(SHOWROOM.nama)}</p>
-            <p class="k-kecil">${aman(SHOWROOM.alamat || "")}</p>
+            <p class="k-kecil">${aman([SHOWROOM.alamat, SHOWROOM.kota].filter(Boolean).join(", "))}</p>
             <p class="k-kecil">${aman(SHOWROOM.telepon || "")}</p>
           </div>
         </div>

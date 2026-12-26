@@ -17,12 +17,12 @@
 import {
   dbase, collection, doc, runTransaction, serverTimestamp, sertakanLog,
   siapkanNomorBulanan, tandaBaru,
-} from "./db.js?v=4.0.0";
-import { sesi } from "./auth.js?v=4.0.0";
-import { SHOWROOM } from "./config.js?v=4.0.0";
-import { JENIS, namaDokumen } from "./bast.js?v=4.0.0";
-import { sudahLunas } from "./cetak.js?v=4.0.0";
-import { buatNotifikasi } from "./notifikasi.js?v=4.0.0";
+} from "./db.js?v=4.1.0";
+import { sesi } from "./auth.js?v=4.1.0";
+import { SHOWROOM } from "./config.js?v=4.1.0";
+import { JENIS, namaDokumen } from "./bast.js?v=4.1.0";
+import { sudahLunas } from "./cetak.js?v=4.1.0";
+import { buatNotifikasi } from "./notifikasi.js?v=4.1.0";
 
 export const DI_BIRO = ["belum", "diproses", "selesai"];
 export const BERKAS_DI_ADMIN = ["belum_diserahkan", "ditolak", "ditarik_kembali"];
@@ -320,7 +320,7 @@ export async function keluarkanDokumen({ arah, baris, penerima, leasing, catatan
   const refBast = doc(collection(dbase, "bast"));
   const hasil = await runTransaction(dbase, async (trx) => {
     const nomor = await siapkanNomorBulanan(trx, "bast", "BAST");
-    const segar = new Map();
+    const segar = new Map(), samakan = [];
     for (const r of dipilih) {
       const [sD, sT] = [await trx.get(refDok(r.id)), await trx.get(refSpk(r.id))];
       const d = sD.exists() ? sD.data() : {};
@@ -337,9 +337,12 @@ export async function keluarkanDokumen({ arah, baris, penerima, leasing, catatan
         if (keLeasing && t.kredit?.leasingId !== leasing?.id) {
           throw new Error(`${no}: leasing SPK ini berbeda. Satu BAST untuk satu leasing.`);
         }
-        if (!keLeasing && !sudahLunas(t) && sesi.peran !== "owner") {
-          throw new Error(`${no}: belum lunas. BPKB hanya bisa diserahkan setelah lunas, atau oleh Owner.`);
+        if (!keLeasing && !sudahLunas(t)) {
+          throw new Error(`${no}: belum lunas. BPKB hanya bisa diserahkan setelah lunas.`);
         }
+        // Server memeriksa statusBayar. SPK lama kadang belum disegarkan
+        // (mis. diskon disetujui setelah pelunasan), jadi disamakan di sini.
+        if (!keLeasing && t.statusBayar !== "lunas") samakan.push(r.id);
       }
       segar.set(r.id, d);
     }
@@ -351,6 +354,7 @@ export async function keluarkanDokumen({ arah, baris, penerima, leasing, catatan
       item, leasing, catatan,
     });
     nomor.simpan();
+    samakan.forEach((id) => trx.update(refSpk(id), { statusBayar: "lunas" }));
     dipilih.forEach((r) => {
       const isi = { diperbaruiPada: serverTimestamp() };
       r.dokumen.forEach((k) => Object.assign(isi, {

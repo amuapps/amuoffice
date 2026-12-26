@@ -2,19 +2,19 @@
 // stok per rentang tanggal. Dari sini juga bisa cetak ulang SPK.
 
 import { dbase, collection, getDocs, query, where, orderBy, limit, doc, getDoc, updateDoc, deleteDoc, writeBatch, catat }
-  from "./db.js?v=4.0.0";
-import { rupiah, aman, tanggal, namaTampilan, kabar, kunciHari, awalBulan } from "./ui.js?v=4.0.0";
+  from "./db.js?v=4.1.0";
+import { rupiah, aman, tanggal, namaTampilan, kabar, kunciHari, awalBulan } from "./ui.js?v=4.1.0";
 import { cetakSpk, mintaCetakKuitansi, labelTombolKuitansi, sudahLunas,
   cetakUlangKuitansiTerakhir, hitungTotalDibayar, cetakTagihanLeasing,
   cetakTagihanLeasingBatch, unduhExcel, unduhPdf, hargaEfektif,
-  cetakKoreksiRiwayatBayar } from "./cetak.js?v=4.0.0";
-import { pasangEditPelangganSpk, mintaBatalkanSpk } from "./spk.js?v=4.0.0";
-import { lepasUnitPermanen } from "./stok.js?v=4.0.0";
-import { bolehAkses, sesi, konfirmasiPassword } from "./auth.js?v=4.0.0";
-import { konfirmasi, tanya } from "./dialog.js?v=4.0.0";
-import { muatRiwayatDokumen, htmlRiwayatDokumen } from "./log.js?v=4.0.0";
-import { muatLeasing, leasingDari } from "./leasing.js?v=4.0.0";
-import { muatRekening, rekeningDari } from "./rekening.js?v=4.0.0";
+  cetakKoreksiRiwayatBayar } from "./cetak.js?v=4.1.0";
+import { pasangEditPelangganSpk, mintaBatalkanSpk } from "./spk.js?v=4.1.0";
+import { lepasUnitPermanen } from "./stok.js?v=4.1.0";
+import { bolehAkses, sesi, konfirmasiPassword } from "./auth.js?v=4.1.0";
+import { konfirmasi, tanya } from "./dialog.js?v=4.1.0";
+import { muatRiwayatDokumen, htmlRiwayatDokumen } from "./log.js?v=4.1.0";
+import { muatLeasing, leasingDari } from "./leasing.js?v=4.1.0";
+import { muatRekening, rekeningDari } from "./rekening.js?v=4.1.0";
 
 // Report (unduh Excel/PDF) hanya boleh diakses Owner.
 function laporanKhususOwner() {

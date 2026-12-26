@@ -4,20 +4,21 @@
 // Menambah halaman: daftarkan menunya di roles.js, lalu tambahkan satu
 // baris di peta `khusus` di bawah.
 
-import { SHOWROOM, VERSI, MODE_UJI, MEREK } from "./config.js?v=4.0.0";
+import { SHOWROOM, VERSI, MODE_UJI, MEREK } from "./config.js?v=4.1.0";
 import { masuk, keluar, pantauSesi, bolehAkses, pesanTolak, sesi,
-  ubahPasswordSendiri, mintaResetPassword, ubahEmailSendiri } from "./auth.js?v=4.0.0";
-import { PERAN, batasDiskon, semuaMenu, menuBerlabel, boleh } from "./roles.js?v=4.0.0";
-import { saatKoneksiBerubah, catat, dbase, doc, getDoc } from "./db.js?v=4.0.0";
+  ubahPasswordSendiri, mintaResetPassword, ubahEmailSendiri } from "./auth.js?v=4.1.0";
+import { PERAN, batasDiskon, semuaMenu, menuBerlabel, boleh } from "./roles.js?v=4.1.0";
+import { saatKoneksiBerubah, catat, dbase, doc, getDoc } from "./db.js?v=4.1.0";
 import { daftar, mulaiRouter, pergiKe, saatDitolak, bersihkanRute }
-  from "./router.js?v=4.0.0";
-import { kabar, rupiah, aman, kunciHari, namaTampilan } from "./ui.js?v=4.0.0";
-import { konfirmasi, tanya } from "./dialog.js?v=4.0.0";
-import { muatLabelKustom } from "./label.js?v=4.0.0";
-import { muatAksesKustom } from "./akses.js?v=4.0.0";
-import { muatBatasDiskon } from "./roles.js?v=4.0.0";
-import { halamanInbox, pasangLencana } from "./notifikasi.js?v=4.0.0";
-import { halamanSegera } from "./segera.js?v=4.0.0";
+  from "./router.js?v=4.1.0";
+import { kabar, rupiah, aman, kunciHari, namaTampilan } from "./ui.js?v=4.1.0";
+import { konfirmasi, tanya } from "./dialog.js?v=4.1.0";
+import { muatLabelKustom } from "./label.js?v=4.1.0";
+import { muatAksesKustom } from "./akses.js?v=4.1.0";
+import { muatBatasDiskon } from "./roles.js?v=4.1.0";
+import { halamanInbox, pasangLencana } from "./notifikasi.js?v=4.1.0";
+import { muatPerusahaan } from "./perusahaan.js?v=4.1.0";
+import { halamanSegera } from "./segera.js?v=4.1.0";
 
 // ── Muat-nanti (lazy) untuk halaman-halaman besar ────────────────
 // Sebelumnya SEMUA modul halaman (spk.js, laporan.js, stok.js, dst
@@ -29,7 +30,7 @@ import { halamanSegera } from "./segera.js?v=4.0.0";
 // tetap cepat) — aplikasi jadi jauh lebih ringan waktu pertama kali
 // dibuka/masuk.
 async function muatHalaman(modul, nama) {
-  const m = await import(`./${modul}.js?v=4.0.0`);
+  const m = await import(`./${modul}.js?v=4.1.0`);
   return m[nama];
 }
 
@@ -321,6 +322,7 @@ function daftarkanHalaman(profil) {
     "#/dashboard": async (w) => (await muatHalaman("dashboard", "halamanDashboard"))(w),
     "#/tentang": async (w) => (await muatHalaman("tentang", "halamanTentang"))(w),
     "#/dokumen": async (w) => (await muatHalaman("dokumen", "halamanDokumen"))(w),
+    "#/perusahaan": async (w) => (await muatHalaman("perusahaan", "halamanPerusahaan"))(w),
     "#/beranda": async (w) => (await muatHalaman("beranda", "halamanBeranda"))(w),
     "#/faktur": async (w) => (await muatHalaman("faktur", "halamanFaktur"))(w),
     "#/inbox": (w) => halamanInbox(w),
@@ -663,6 +665,12 @@ pantauSesi(
     el("aplikasi").hidden = false;
     await muatLabelKustom(); // sekali per sesi, biar sidebar langsung benar
     await muatAksesKustom(); // sekali per sesi, biar sidebar ikuti Panel Akses
+    await muatPerusahaan(); // alamat & telepon untuk kop cetakan
+    if (profil.peran === "owner") {
+      // Sekali jalan: pindahkan biaya internal tipe motor (data sebelum
+      // v4.1) ke tempat yang hanya bisa dibaca Superadmin.
+      muatHalaman("tipe", "pindahkanBiayaTipe").then((f) => f()).catch(() => {});
+    }
     await muatBatasDiskon(); // batas diskon menyeluruh yang diinput Owner
     pasangLencana(el("lencana-notif"));
     gambarPanel(profil);
