@@ -9,9 +9,9 @@
 import {
   dbase, collection, doc, getDocs, setDoc, updateDoc, query, orderBy, where,
   serverTimestamp, catat, tandaBaru,
-} from "./db.js?v=3.16.1";
-import { bolehAkses } from "./auth.js?v=3.16.1";
-import { aman, kabar, rupiah, tanggal, pasangHurufBesar } from "./ui.js?v=3.16.1";
+} from "./db.js?v=4.0.0";
+import { bolehAkses } from "./auth.js?v=4.0.0";
+import { aman, kabar, rupiah, tanggal, pasangHurufBesar, kunciHari } from "./ui.js?v=4.0.0";
 
 let cache = [];
 
@@ -176,7 +176,7 @@ function formBayarFee(id) {
   return `<form id="form-bayar-${id}" class="form" style="margin-top:8px">
     <label class="label label--gelap" for="bf-tanggal-${id}">Tanggal dibayar</label>
     <input class="isian isian--terang" id="bf-tanggal-${id}" type="date"
-           value="${new Date().toISOString().slice(0, 10)}">
+           value="${kunciHari()}">
     <label class="label label--gelap" for="bf-bank-${id}">Via Bank</label>
     <input class="isian isian--terang" id="bf-bank-${id}" placeholder="mis. Transfer BCA">
     <label class="label label--gelap" for="bf-catatan-${id}">Catatan (opsional)</label>

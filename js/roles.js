@@ -2,9 +2,9 @@
 // Menambah peran baru cukup menambah satu blok di bawah,
 // tanpa menyentuh kode fitur yang sudah jalan.
 
-import { labelItem, labelGrup } from "./label.js?v=3.16.1";
-import { daftarKodeUntuk } from "./akses.js?v=3.16.1";
-import { dbase, doc, getDoc } from "./db.js?v=3.16.1";
+import { labelItem, labelGrup } from "./label.js?v=4.0.0";
+import { daftarKodeUntuk } from "./akses.js?v=4.0.0";
+import { dbase, doc, getDoc } from "./db.js?v=4.0.0";
 
 // ── Batas diskon MENYELURUH (diinput manual oleh Owner) ─────────
 // Disimpan di /pengaturan/diskon { batas: <angka> | null }.
@@ -63,6 +63,16 @@ const MASTER_DATA = { grup: "Master Data", butir: [
   { label: "Data Karyawan", rute: "#/pengguna", kode: "SYS-03" },
 ]};
 
+// Admin tidak ditawari Master Agen, Master Biro Jasa, dan Data Karyawan:
+// ketiganya khusus Owner, jadi dulu menunya tampil tapi isinya ditolak.
+const KODE_KHUSUS_OWNER = ["SYS-12", "SYS-14", "SYS-03"];
+const MASTER_ADMIN = { grup: "Master Data",
+  butir: MASTER_DATA.butir.filter((b) => !KODE_KHUSUS_OWNER.includes(b.kode)) };
+
+const BERANDA = { grup: "Beranda", butir: [
+  { label: "Tugas Hari Ini", rute: "#/beranda", kode: "BRD-01" },
+]};
+
 const INVENTORY = { grup: "Inventory", butir: [
   { label: "Data Unit", rute: "#/stok", kode: "INV-06" },
   { label: "Transfer Unit", rute: "#/transfer", kode: "INV-07" },
@@ -72,15 +82,15 @@ const KATALOG_SAJA = { grup: "Inventory", butir: [
   { label: "Data Unit", rute: "#/katalog", kode: "INV-06" },
 ]};
 
-const TRACKING_DOKUMEN = { grup: "Dokumen", butir: [
-  { label: "Tracking Dokumen", rute: "#/dokumen", kode: "DOK-01" },
+const BERKAS_BIRO = { grup: "Dokumen", butir: [
+  { label: "Berkas Saya", rute: "#/dokumen", kode: "DOK-01" },
 ]};
 
-// Owner/Admin: Tracking Dokumen + Pengajuan Faktur. Biro Jasa tetap
-// cuma TRACKING_DOKUMEN (tidak ikut mengajukan faktur).
+// Urutannya mengikuti alur kerja: faktur diajukan dulu, baru berkasnya
+// diserahkan ke Biro Jasa.
 const DOKUMEN_LENGKAP = { grup: "Dokumen", butir: [
-  { label: "Tracking Dokumen", rute: "#/dokumen", kode: "DOK-01" },
   { label: "Pengajuan Faktur", rute: "#/faktur", kode: "DOK-02" },
+  { label: "Biro Jasa & Dokumen", rute: "#/dokumen", kode: "DOK-01" },
 ]};
 
 const DASHBOARD = { grup: "Dashboard", butir: [
@@ -119,12 +129,12 @@ export const PERAN = {
   owner: {
     label: "Owner", kode: "OWN", warna: "sein",
     beranda: "#/dashboard", batasDiskon: null, izin: ["*"],
-    menu: [DASHBOARD, INBOX, SALES, INVENTORY, DOKUMEN_LENGKAP, MASTER_DATA, SISTEM_LENGKAP],
+    menu: [BERANDA, DASHBOARD, INBOX, SALES, INVENTORY, DOKUMEN_LENGKAP, MASTER_DATA, SISTEM_LENGKAP],
   },
 
   admin: {
     label: "Admin", kode: "ADM", warna: "netral",
-    beranda: "#/spk", batasDiskon: 500000,
+    beranda: "#/beranda", batasDiskon: 500000,
     izin: [
       "stok.lihat", "stok.ubah", "spk.buat", "spk.lihat", "cetak.dokumen",
       "kas.lihat", "kas.input", "laba.lihat", "berkas.lihat", "ekspor",
@@ -132,7 +142,7 @@ export const PERAN = {
     ],
     // Admin tidak diberi izin kelola.pengguna, jadi menu Pengguna
     // tidak ditampilkan untuk peran ini.
-    menu: [INBOX, SALES, INVENTORY, DOKUMEN_LENGKAP, MASTER_DATA, SISTEM_PELANGGAN_SAJA],
+    menu: [BERANDA, INBOX, SALES, INVENTORY, DOKUMEN_LENGKAP, MASTER_ADMIN, SISTEM_PELANGGAN_SAJA],
   },
 
   sales: {
@@ -157,7 +167,7 @@ export const PERAN = {
     // untuk SPK yang ditugaskan ke mereka (ditegakkan juga di
     // firestore.rules, bukan cuma disembunyikan di tampilan).
     izin: ["dokumen.lihat", "dokumen.konfirmasi"],
-    menu: [INBOX_SAJA, TRACKING_DOKUMEN],
+    menu: [BERKAS_BIRO, INBOX_SAJA],
   },
 };
 
@@ -180,7 +190,7 @@ export function menuBerlabel(peran) {
         // perlu dibatasi per peran. Ini juga menjaga menu baru
         // semacam ini tidak ikut ketutup kalau perannya sudah
         // pernah dikustomisasi SEBELUM menu itu ada.
-        .filter((b) => g.grup === "Inbox" ||
+        .filter((b) => g.grup === "Inbox" || g.grup === "Beranda" ||
           !kodeDiizinkan || !b.kode || kodeDiizinkan.includes(b.kode))
         .map((b) => ({ ...b, label: labelItem(b.kode, b.label) })),
     }))

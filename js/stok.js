@@ -5,18 +5,17 @@ import {
   dbase, collection, doc, getDoc, getDocs, setDoc, deleteDoc, query, where,
   orderBy, limit, writeBatch, serverTimestamp, increment, pakaiNilaiUnik,
   sertakanLog, tandaBaru, catat, runTransaction,
-} from "./db.js?v=3.16.1";
-import { bolehAkses, sesi } from "./auth.js?v=3.16.1";
-import { PERAN } from "./roles.js?v=3.16.1";
-import { muatTipe, tipeDari, sinkronKatalog } from "./tipe.js?v=3.16.1";
-import { pecahHarga } from "./config.js?v=3.16.1";
-import { beritahu } from "./dialog.js?v=3.16.1";
-import { muatSupplier, supplierAktif } from "./supplier.js?v=3.16.1";
-import { beriTahuSemuaOwner } from "./notifikasi.js?v=3.16.1";
-import { hitungTotalDibayar } from "./cetak.js?v=3.16.1";
+} from "./db.js?v=4.0.0";
+import { bolehAkses, sesi } from "./auth.js?v=4.0.0";
+import { PERAN } from "./roles.js?v=4.0.0";
+import { muatTipe, tipeDari, sinkronKatalog } from "./tipe.js?v=4.0.0";
+import { pecahHarga } from "./config.js?v=4.0.0";
+import { beritahu } from "./dialog.js?v=4.0.0";
+import { muatSupplier, supplierAktif } from "./supplier.js?v=4.0.0";
+import { beriTahuSemuaOwner } from "./notifikasi.js?v=4.0.0";
+import { hitungTotalDibayar, hargaEfektif } from "./cetak.js?v=4.0.0";
 import {
-  rupiah, aman, kabar, tanggal, pasangFormatUang, bacaAngka, pasangBersihkanKode,
-} from "./ui.js?v=3.16.1";
+  rupiah, aman, kabar, tanggal, pasangFormatUang, bacaAngka, pasangBersihkanKode, kunciHari } from "./ui.js?v=4.0.0";
 
 // No. Rangka & No. Mesin sering diketik dengan spasi yang tidak
 // konsisten (mis. "MD17M 5027277" vs "MD17M5027277") — kalau cuma
@@ -305,7 +304,7 @@ export async function halamanStok(wadah) {
       }
       const t = snap.docs[0].data();
       const total = hitungTotalDibayar(t);
-      const sisa = Math.max((t.hargaOtr || 0) - total, 0);
+      const sisa = Math.max(hargaEfektif(t) - total, 0);
       await beritahu({
         judul: `Unit ini untuk: ${t.pembeli?.nama || "-"}`,
         pesan: `No. SPK: ${aman(t.spkNo)}<br>` +
@@ -327,11 +326,11 @@ export async function halamanStok(wadah) {
     // "Di Channel" bukan status — itu LOKASI. Ambil semua lalu saring
     // unit yang lokasiId-nya terisi (stoknya tetap dihitung Ready).
     const snap = (status === "semua" || status === "dichannel")
-      ? await getDocs(query(collection(dbase, "units"), limit(500)))
+      ? await getDocs(query(collection(dbase, "units"), limit(3000)))
       : await getDocs(query(
           collection(dbase, "units"),
           where("status", "==", status),
-          limit(500)
+          limit(3000)
         ));
     unitSemua = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
       .filter((u) => status !== "dichannel" || !!u.lokasiId)
@@ -387,7 +386,7 @@ export async function halamanStok(wadah) {
     const blob = new Blob(["\ufeff" + html], { type: "application/vnd.ms-excel" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = `data-unit-${status}-${new Date().toISOString().slice(0, 10)}.xls`;
+    a.download = `data-unit-${status}-${kunciHari()}.xls`;
     a.click();
     URL.revokeObjectURL(a.href);
   });
@@ -403,7 +402,7 @@ export async function halamanStok(wadah) {
     const pilihTipe = formEl.querySelector("#u-tipe");
     const pilihWarna = formEl.querySelector("#u-warna");
     formEl.querySelector("#u-tgl").value =
-      new Date().toISOString().slice(0, 10);
+      kunciHari();
     if (bisaLihatHarga) pasangFormatUang(formEl.querySelector("#u-tebus"));
     pasangBersihkanKode(formEl.querySelector("#u-rangka"));
     pasangBersihkanKode(formEl.querySelector("#u-mesin"));
@@ -563,8 +562,8 @@ export async function halamanStok(wadah) {
     formEl.querySelector("#u-do").value = u.noDo || "";
     formEl.querySelector("#u-supplier").value = u.supplierId || "";
     formEl.querySelector("#u-tgl").value = u.tglMasuk?.toDate
-      ? u.tglMasuk.toDate().toISOString().slice(0, 10)
-      : new Date().toISOString().slice(0, 10);
+      ? kunciHari(u.tglMasuk.toDate())
+      : kunciHari();
 
     pasangBersihkanKode(formEl.querySelector("#u-rangka"));
     pasangBersihkanKode(formEl.querySelector("#u-mesin"));
@@ -719,7 +718,7 @@ export async function halamanStok(wadah) {
     // Perbaiki data transfer v3.16.1 (status "transfer" + stok
     // berkurang) → Ready lagi, lokasi tetap di channel-nya.
     try {
-      const { migrasiStatusTransfer } = await import("./transfer.js?v=3.16.1");
+      const { migrasiStatusTransfer } = await import("./transfer.js?v=4.0.0");
       const n = await migrasiStatusTransfer();
       if (n) kabar(`${n} unit di Channel dipulihkan: status Ready & stok dikembalikan.`, "netral");
     } catch { /* tidak menghalangi halaman */ }
@@ -742,7 +741,7 @@ export async function halamanStok(wadah) {
 // tipe.
 export async function muatSemuaUnitReadyRingkas() {
   const snap = await getDocs(query(
-    collection(dbase, "units"), where("status", "==", "ready"), limit(300)
+    collection(dbase, "units"), where("status", "==", "ready"), limit(1500)
   ));
   return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
 }

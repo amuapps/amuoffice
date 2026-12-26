@@ -3,13 +3,9 @@ rules_version = '2';
 // Keamanan sistem ini sepenuhnya ada di file ini, bukan di
 // JavaScript. Kode di browser bisa dibaca dan diubah siapa saja.
 //
-// VERSI TAHAP MASTER: hanya koleksi yang benar-benar dipakai oleh
-// app.js versi ini yang dibuka. Koleksi modul lain (transaksi,
-// pembelian, pelanggan, kas, kuitansi, verifikasi, agen, ringkasan)
-// SENGAJA tidak disebut di sini, jadi otomatis ditolak lewat aturan
-// catch-all di bawah — aman meski datanya belum sempat dihapus.
-// Begitu modul itu dibangun lagi, salin balik bloknya dari
-// firestore_rules.txt (versi lama) ke sini.
+// VERSI 4.0.0. File di repo TIDAK otomatis aktif: setiap kali berubah,
+// tempel ke Firebase Console → Firestore Database → Rules → Publish.
+// Koleksi yang tidak disebut di sini otomatis ditolak (aturan terakhir).
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -30,10 +26,23 @@ service cloud.firestore {
       return aktif() && peranSaya() in daftar;
     }
 
+    // Karyawan = semua peran KECUALI Biro Jasa (pihak luar). Data
+    // konsumen, unit, dan harga tidak boleh terbuka untuk pihak luar.
+    function karyawan() {
+      return aktif() && peranSaya() != 'biro_jasa';
+    }
+    function berubah() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
     // ── Karyawan ────────────────────────────────────────────
     match /users/{uid} {
       allow read: if aktif() && (request.auth.uid == uid || salahSatu(['owner']));
-      allow create, update: if salahSatu(['owner']);
+      allow create: if salahSatu(['owner']);
+      // Selain Owner, orangnya sendiri boleh memperbarui email-nya
+      // (tombol "Ubah email") — field lain, termasuk peran, tertutup.
+      allow update: if salahSatu(['owner']) ||
+        (aktif() && request.auth.uid == uid && berubah().hasOnly(['email']));
       allow delete: if false;
     }
 
@@ -49,19 +58,19 @@ service cloud.firestore {
       allow read, write: if aktif();
     }
     match /indeks_rangka/{noRangka} {
-      allow read:   if aktif();
+      allow read:   if karyawan();
       allow create: if salahSatu(['owner', 'admin']);
       allow update, delete: if salahSatu(['owner', 'admin']);
     }
     match /indeks_mesin/{noMesin} {
-      allow read:   if aktif();
+      allow read:   if karyawan();
       allow create: if salahSatu(['owner', 'admin']);
       allow update, delete: if salahSatu(['owner', 'admin']);
     }
 
     // ── Master tipe motor ───────────────────────────────────
     match /tipe_motor/{id} {
-      allow read:  if aktif();
+      allow read:  if karyawan();
       // Owner/Admin: bebas (halaman Master Tipe Motor — nama, harga,
       // dst). Sales: HANYA boleh ubah jumlahReady — itu efek samping
       // sah dari mengunci/melepas unit saat bikin/ubah/batalkan SPK
@@ -77,13 +86,13 @@ service cloud.firestore {
     // ── Referensi: daftar saran Tipe & Warna (dulu statis di
     // config.js, sekarang bisa diubah sendiri lewat halaman) ─
     match /referensi/{id} {
-      allow read:  if aktif();
+      allow read:  if karyawan();
       allow write: if salahSatu(['owner', 'admin']);
     }
 
     // ── Unit fisik ──────────────────────────────────────────
     match /units/{id} {
-      allow read:  if aktif();
+      allow read:  if karyawan();
       // Owner/Admin: bebas ubah field apa pun (input stok baru,
       // koreksi No. Rangka/Mesin, dst — halaman Data Unit).
       // Sales: HANYA boleh mengubah status & spkId — itu satu-
@@ -110,19 +119,19 @@ service cloud.firestore {
     // ── Pelanggan ─────────────────────────────────────────
     // Data tindak lanjut: nama, telepon, NIK, riwayat pembelian.
     match /pelanggan/{id} {
-      allow read:  if aktif();
+      allow read:  if karyawan();
       allow write: if salahSatu(['owner', 'admin', 'sales']);
     }
 
     // ── Master Leasing ────────────────────────────────────
     match /leasing/{id} {
-      allow read:  if aktif();
+      allow read:  if karyawan();
       allow write: if salahSatu(['owner', 'admin']);
     }
 
     // ── Master Rekening ───────────────────────────────────
     match /rekening/{id} {
-      allow read:  if aktif();
+      allow read:  if karyawan();
       allow write: if salahSatu(['owner', 'admin']);
     }
 
@@ -130,14 +139,14 @@ service cloud.firestore {
     // Sama seperti Leasing/Rekening — bukan data rahasia, semua
     // yang login boleh baca (dipakai sebagai pilihan di Data Unit).
     match /supplier/{id} {
-      allow read:  if aktif();
+      allow read:  if karyawan();
       allow write: if salahSatu(['owner', 'admin']);
     }
 
     // ── Master Channel (tujuan Transfer Unit) ────────────────
     // Sama seperti Supplier — bukan data rahasia.
     match /channel/{id} {
-      allow read:  if aktif();
+      allow read:  if karyawan();
       allow write: if salahSatu(['owner', 'admin']);
     }
 
@@ -159,30 +168,75 @@ service cloud.firestore {
     }
 
     match /biro_jasa/{id} {
-      allow read:  if salahSatu(['owner']);
+      // Admin perlu membaca daftarnya untuk memilih biro saat
+      // menyerahkan berkas. Mengubah tetap khusus Owner.
+      allow read:  if salahSatu(['owner', 'admin']);
       allow write: if salahSatu(['owner']);
     }
 
-    // ── Tracking Dokumen Kendaraan (STNK/BPKB/Plat) ─────────────
-    // Owner & Admin bebas. Biro Jasa CUMA boleh baca/tulis dokumen
-    // yang biroJasaId-nya cocok dengan biroJasaId di profil mereka
-    // sendiri — ditegakkan di sini, bukan cuma disembunyikan di
-    // tampilan, supaya satu akun Biro Jasa tidak bisa mengintip
-    // (apalagi mengubah) berkas milik Biro Jasa lain.
+    // ── Dokumen kendaraan (berkas, STNK, plat, BPKB) ────────────
+    // Owner & Admin bebas. Biro Jasa hanya untuk berkas miliknya, dan
+    // hanya perpindahan yang memang wewenangnya: tidak bisa menandai
+    // dokumennya sendiri "sudah diterima Admin" atau "sudah keluar".
     match /dokumen_kendaraan/{id} {
-      allow read: if salahSatu(['owner', 'admin']) ||
-        (salahSatu(['biro_jasa']) && resource.data.biroJasaId == profil().biroJasaId);
+      function milikBiro() {
+        return salahSatu(['biro_jasa']) && resource.data.biroJasaId == profil().biroJasaId;
+      }
+      function tahapSah(k) {
+        return request.resource.data.get(k, 'belum') == resource.data.get(k, 'belum') ||
+          (resource.data.get(k, 'belum') in ['belum', 'diproses', 'selesai', 'diserahkan'] &&
+           request.resource.data.get(k, 'belum') in ['belum', 'diproses', 'selesai', 'diserahkan']);
+      }
+      allow read: if salahSatu(['owner', 'admin']) || milikBiro();
       allow create: if salahSatu(['owner', 'admin']);
       allow update: if salahSatu(['owner', 'admin']) ||
-        (salahSatu(['biro_jasa']) &&
-         resource.data.biroJasaId == profil().biroJasaId &&
-         request.resource.data.biroJasaId == profil().biroJasaId &&
-         // Kalau berkas awal (KTP+Faktur) sudah ditarik kembali,
-         // Biro Jasa tidak boleh utak-atik apa pun lagi di dokumen
-         // ini (STNK/BPKB/Plat dst) — dikunci total di server, bukan
-         // cuma disembunyikan tombolnya di tampilan.
-         resource.data.berkasStatus != 'ditarik_kembali');
+        (milikBiro() &&
+         berubah().hasOnly([
+           'berkasStatus', 'berkasDikonfirmasiPada', 'berkasDikonfirmasiOleh',
+           'berkasDikonfirmasiOlehNama', 'berkasBastId', 'berkasBastNo', 'berkasCatatanTolak',
+           'stnkStatus', 'stnkDiserahkanPada', 'stnkDiserahkanOleh', 'stnkDiserahkanOlehNama',
+           'stnkBastId', 'stnkBastNo',
+           'platStatus', 'platDiserahkanPada', 'platDiserahkanOleh', 'platDiserahkanOlehNama',
+           'platBastId', 'platBastNo',
+           'bpkbStatus', 'bpkbDiserahkanPada', 'bpkbDiserahkanOleh', 'bpkbDiserahkanOlehNama',
+           'bpkbBastId', 'bpkbBastNo',
+           'noPolisi', 'noBpkb', 'estimasiSelesai', 'catatanBiro', 'diperbaruiPada']) &&
+         ((resource.data.berkasStatus == 'dikonfirmasi' &&
+           request.resource.data.berkasStatus == 'dikonfirmasi' &&
+           tahapSah('stnkStatus') && tahapSah('platStatus') && tahapSah('bpkbStatus')) ||
+          (resource.data.berkasStatus == 'diserahkan' &&
+           request.resource.data.berkasStatus in ['dikonfirmasi', 'ditolak'] &&
+           !berubah().hasAny(['stnkStatus', 'platStatus', 'bpkbStatus']))));
       allow delete: if salahSatu(['owner']);
+    }
+
+    // ── BAST ────────────────────────────────────────────────────
+    // Arsip serah terima: tidak bisa dihapus siapa pun, dan isi pokoknya
+    // (nomor, arah, pihak yang menyerahkan) tidak bisa diubah.
+    match /bast/{id} {
+      function bastBiro(data) {
+        return salahSatu(['biro_jasa']) && data.biroJasaId == profil().biroJasaId;
+      }
+      allow read: if salahSatu(['owner', 'admin']) || bastBiro(resource.data);
+      allow create: if request.resource.data.dibuatOleh == request.auth.uid &&
+        (salahSatu(['owner', 'admin']) ||
+         (bastBiro(request.resource.data) &&
+          ((request.resource.data.arah == 'biro_admin' && request.resource.data.status == 'menunggu') ||
+           (request.resource.data.arah == 'admin_biro' &&
+            request.resource.data.status in ['diterima', 'ditolak']))));
+      allow update: if berubah().hasOnly([
+           'status', 'item', 'catatanTerima', 'pihak2Nama', 'pihak2Sebagai', 'dicatatAdmin',
+           'diterimaPada', 'diterimaOleh', 'diterimaOlehNama', 'alasanBatal',
+           'dibatalkanPada', 'dibatalkanOleh', 'dibatalkanOlehNama']) &&
+        ((resource.data.status == 'menunggu' &&
+          (salahSatu(['owner', 'admin']) ||
+           (bastBiro(resource.data) &&
+            ((resource.data.arah == 'admin_biro' && request.resource.data.status in ['diterima', 'ditolak']) ||
+             (resource.data.arah == 'biro_admin' && request.resource.data.status == 'dibatalkan'))))) ||
+         // BAST ke konsumen/leasing yang sudah selesai: hanya Owner.
+         (resource.data.status == 'selesai' && salahSatu(['owner']) &&
+          request.resource.data.status == 'dibatalkan'));
+      allow delete: if false;
     }
 
     // ── SPK / transaksi ───────────────────────────────────
@@ -192,20 +246,11 @@ service cloud.firestore {
     // disembunyikan di query aplikasi (yang bisa dilewati lewat
     // developer tools kalau cuma diatur di situ).
     match /transaksi/{id} {
-      allow read: if aktif() &&
-        (peranSaya() != 'sales' || resource.data.salesUid == request.auth.uid) &&
-        // Biro Jasa cuma boleh baca SPK yang benar-benar ditugaskan ke
-        // mereka. PENTING: dicek lewat field biroJasaId yang disimpan
-        // LANGSUNG di dokumen transaksi ini (bukan lewat get() ke
-        // koleksi lain) — Firestore MENOLAK TOTAL query daftar
-        // (collection query tanpa where()) kalau rule-nya butuh
-        // get()/exists() dinamis per-dokumen ke koleksi lain, beda
-        // dari get() ke path TETAP macam profil() yang aman dipakai
-        // di query daftar. Makanya biroJasaId didobel-simpan di sini
-        // (selain di dokumen_kendaraan) — supaya query daftar SPK
-        // Biro Jasa bisa dipasangi where("biroJasaId","==",...) yang
-        // sejalan persis dengan syarat rule ini.
-        (peranSaya() != 'biro_jasa' || resource.data.biroJasaId == profil().biroJasaId);
+      // Biro Jasa TIDAK bisa membaca SPK sama sekali: dokumennya memuat
+      // harga, diskon, cashback, dan fee agen. Yang mereka perlukan
+      // (nama, NIK, unit) sudah disalin ke dokumen_kendaraan.
+      allow read: if karyawan() &&
+        (peranSaya() != 'sales' || resource.data.salesUid == request.auth.uid);
       // Cuma Owner yang boleh input SPK "atas nama" karyawan lain
       // (salesUid beda dari dirinya sendiri). Admin & Sales cuma
       // boleh salesUid = dirinya sendiri. Ini SEBELUMNYA cuma
@@ -262,7 +307,7 @@ service cloud.firestore {
     // ini yang membuat alur persetujuan benar-benar berarti, bukan
     // cuma formalitas di tampilan saja.
     match /pengajuan/{id} {
-      allow read:   if aktif();
+      allow read:   if karyawan();
       allow create: if salahSatu(['owner', 'admin', 'sales']);
       allow update: if salahSatu(['owner']);
       allow delete: if false;

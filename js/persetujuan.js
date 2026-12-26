@@ -7,14 +7,14 @@
 import {
   dbase, doc, collection, getDoc, getDocs, updateDoc, query, where,
   writeBatch, catat, sertakanLog, serverTimestamp, increment,
-} from "./db.js?v=3.16.1";
-import { bolehAkses, konfirmasiPassword, sesi } from "./auth.js?v=3.16.1";
-import { simpanPelangganOtomatis } from "./pelanggan.js?v=3.16.1";
-import { terapkanPerubahanUnit } from "./stok.js?v=3.16.1";
-import { hitungTotalDibayar } from "./cetak.js?v=3.16.1";
-import { buatNotifikasi } from "./notifikasi.js?v=3.16.1";
-import { tanya, konfirmasi } from "./dialog.js?v=3.16.1";
-import { aman, kabar, tanggalJam, namaTampilan } from "./ui.js?v=3.16.1";
+} from "./db.js?v=4.0.0";
+import { bolehAkses, sesi } from "./auth.js?v=4.0.0";
+import { simpanPelangganOtomatis } from "./pelanggan.js?v=4.0.0";
+import { terapkanPerubahanUnit } from "./stok.js?v=4.0.0";
+import { hitungTotalDibayar, hargaEfektif } from "./cetak.js?v=4.0.0";
+import { buatNotifikasi } from "./notifikasi.js?v=4.0.0";
+import { konfirmasi } from "./dialog.js?v=4.0.0";
+import { aman, kabar, tanggalJam, namaTampilan } from "./ui.js?v=4.0.0";
 
 const LABEL_JENIS = {
   pelanggan_spk: "Perubahan Data Pembeli/Pemakai",
@@ -58,8 +58,8 @@ export async function halamanPersetujuan(wadah) {
   wadah.innerHTML = `<section class="lembar">
     <div class="lembar-atas"><h2 class="judul">Persetujuan Perubahan</h2></div>
     <p class="petunjuk">Pengajuan perubahan data Pembeli/Pemakai dari Sales
-      atau Admin menunggu di sini. Menyetujui perlu konfirmasi password
-      Anda, dan tercatat di Log Aktivitas.</p>
+      atau Admin menunggu di sini. Cukup klik Setujui atau Tolak. Setiap
+      keputusan tercatat di Log Aktivitas.</p>
     <div id="daftar-pengajuan" class="daftar" style="margin-top:14px">
       <p class="hampa">Memuat…</p>
     </div>
@@ -101,21 +101,17 @@ export async function halamanPersetujuan(wadah) {
     if (!p) return;
 
     const label = p.jenis === "unit_diubah" ? `unit ${p.dataBaru?.noRangka || ""}`
-      : `SPK ${p.spkNo}`;
-    const password = await tanya({
-      judul: "Konfirmasi persetujuan",
-      pesan: `Masukkan password Anda untuk menyetujui perubahan pada ${label}.`,
-      petunjuk: "Password",
-      tipeIsian: "password",
+      : `${p.spkNo}`;
+    // Cukup satu kali "Setujui" (tanpa password): siapa yang menyetujui
+    // tetap tercatat di Log Aktivitas, dan hanya Owner yang diizinkan
+    // server (firestore.rules → pengajuan).
+    const jadi = await konfirmasi({
+      judul: "Setujui pengajuan?",
+      pesan: `${aman(LABEL_JENIS[p.jenis] || p.jenis)} untuk <b>${aman(label)}</b>, ` +
+        `diajukan ${aman(p.diajukanOlehNama || "-")}.\n\n${aman(p.catatan || "")}`,
+      oke: "Setujui",
     });
-    if (password === null) return; // dibatalkan
-
-    try {
-      await konfirmasiPassword(password);
-    } catch {
-      kabar("Password salah. Persetujuan dibatalkan.", "rem");
-      return;
-    }
+    if (!jadi) return;
 
     try {
       if (p.jenis === "unit_diubah") {
@@ -140,7 +136,7 @@ export async function halamanPersetujuan(wadah) {
         const trx = { id: p.transaksiId, ...snapTrx.data() };
         if (trx.status === "batal") throw new Error("SPK ini sudah dibatalkan.");
         const totalDibayar = hitungTotalDibayar(trx);
-        const lunas = (trx.hargaOtr || 0) > 0 && totalDibayar >= (trx.hargaOtr || 0);
+        const lunas = hargaEfektif(trx) > 0 && totalDibayar >= hargaEfektif(trx);
         if (lunas) {
           throw new Error("SPK ini sudah Lunas sejak pengajuan dikirim — " +
             "tidak bisa dibatalkan lewat sistem lagi.");
@@ -172,6 +168,12 @@ export async function halamanPersetujuan(wadah) {
         await batch.commit();
       } else {
         const batch = writeBatch(dbase);
+        const snapSpk = await getDoc(doc(dbase, "transaksi", p.transaksiId));
+        if (!snapSpk.exists()) throw new Error("SPK ini sudah tidak ada.");
+        const spk = snapSpk.data();
+        if (spk.status === "batal") {
+          throw new Error("SPK ini sudah dibatalkan. Tolak saja pengajuannya.");
+        }
 
         if (p.jenis === "cashback_spk") {
           batch.update(doc(dbase, "transaksi", p.transaksiId), {
@@ -182,10 +184,19 @@ export async function halamanPersetujuan(wadah) {
             koleksi: "transaksi", docId: p.transaksiId, ringkas: p.spkNo,
           });
         } else if (p.jenis === "diskon_spk") {
+          // Diskon mengubah harga yang harus dilunasi: status bayar (dan
+          // status unit, kalau jadi lunas) ikut dihitung ulang.
+          const baru = { ...spk, diskon: p.dataBaru.diskon };
+          const lunas = !!spk.kuitansiTercetak && hargaEfektif(baru) > 0 &&
+            hitungTotalDibayar(baru) >= hargaEfektif(baru);
           batch.update(doc(dbase, "transaksi", p.transaksiId), {
             diskon: p.dataBaru.diskon,
             diskonStatus: "disetujui",
+            ...(spk.kuitansiTercetak ? { statusBayar: lunas ? "lunas" : "dp" } : {}),
           });
+          if (lunas && spk.unitId) {
+            batch.update(doc(dbase, "units", spk.unitId), { status: "terjual" });
+          }
           sertakanLog(batch, "diskon_disetujui", {
             koleksi: "transaksi", docId: p.transaksiId, ringkas: p.spkNo,
           });
@@ -234,7 +245,7 @@ export async function halamanPersetujuan(wadah) {
     const p = data.find((x) => x.id === id);
     if (!p) return;
     const label = p.jenis === "unit_diubah" ? `unit ${p.dataBaru?.noRangka || ""}`
-      : `SPK ${p.spkNo}`;
+      : `${p.spkNo}`;
     const yakin = await konfirmasi({
       judul: "Tolak pengajuan?",
       pesan: `Pengajuan untuk ${label} akan ditolak. Datanya tidak berubah sama sekali.`,

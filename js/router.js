@@ -24,6 +24,7 @@ export function ruteSekarang() {
 
 function jalankan() {
   const rute = ruteSekarang();
+  if (rute.startsWith("#/cek/")) return; // halaman verifikasi publik, lihat app.js
   const h = halaman.get(rute);
   if (!h) {
     const pertama = halaman.keys().next();
@@ -42,8 +43,15 @@ function jalankan() {
   if (konten) konten.scrollTop = 0;
 }
 
+let sudahDipasang = false;
 export function mulaiRouter() {
-  window.addEventListener("hashchange", jalankan);
+  // Dipanggil tiap kali login. Pendengarnya cukup dipasang sekali —
+  // sebelumnya menumpuk, jadi halaman digambar 2x, 3x, dst setelah
+  // keluar-masuk akun.
+  if (!sudahDipasang) {
+    window.addEventListener("hashchange", jalankan);
+    sudahDipasang = true;
+  }
   jalankan();
 }
 

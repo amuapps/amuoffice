@@ -11,25 +11,26 @@ import {
   dbase, doc, collection, setDoc, getDoc, updateDoc, getDocs, query, where,
   limit, writeBatch, serverTimestamp, increment, catat,
   sertakanLog, tandaBaru, nomorBerikutnya, nomorBerikutnyaBulanan,
-} from "./db.js?v=3.16.1";
-import { sesi, bolehAkses, konfirmasiPassword } from "./auth.js?v=3.16.1";
-import { batasDiskon, muatBatasDiskon, PERAN } from "./roles.js?v=3.16.1";
-import { DP_MINIMUM } from "./config.js?v=3.16.1";
-import { muatTipe, tipeDari } from "./tipe.js?v=3.16.1";
+} from "./db.js?v=4.0.0";
+import { sesi, bolehAkses, konfirmasiPassword } from "./auth.js?v=4.0.0";
+import { batasDiskon, muatBatasDiskon, PERAN } from "./roles.js?v=4.0.0";
+import { DP_MINIMUM } from "./config.js?v=4.0.0";
+import { muatTipe, tipeDari } from "./tipe.js?v=4.0.0";
 import { cariUnitReady, muatSemuaUnitReadyRingkas,
-  kunciUnitTransaksi, lepasUnitTransaksi } from "./stok.js?v=3.16.1";
+  kunciUnitTransaksi, lepasUnitTransaksi, lepasUnitPermanen } from "./stok.js?v=4.0.0";
 import { formPelanggan, bacaFormPelanggan, simpanPelangganOtomatis,
-         pasangHurufBesarPelanggan, cekTelepon } from "./pelanggan.js?v=3.16.1";
-import { muatSaranKecamatan, muatSaranKota } from "./referensi.js?v=3.16.1";
-import { muatLeasing, leasingAktif, leasingDari } from "./leasing.js?v=3.16.1";
-import { muatRekening, rekeningAktif, rekeningDari } from "./rekening.js?v=3.16.1";
-import { muatAgen, agenAktif } from "./agen.js?v=3.16.1";
+         pasangHurufBesarPelanggan, cekTelepon } from "./pelanggan.js?v=4.0.0";
+import { muatSaranKecamatan, muatSaranKota } from "./referensi.js?v=4.0.0";
+import { muatLeasing, leasingAktif, leasingDari } from "./leasing.js?v=4.0.0";
+import { muatRekening, rekeningAktif, rekeningDari } from "./rekening.js?v=4.0.0";
+import { muatAgen, agenAktif, agenDari } from "./agen.js?v=4.0.0";
 import { cetakSpk, mintaCetakKuitansi as catatPembayaran, labelTombolKuitansi,
   hitungTotalDibayar, resolveNamaSales, cetakKuitansiRevisi, hargaEfektif,
-  cetakKoreksiRiwayatBayar, sudahLunas } from "./cetak.js?v=3.16.1";
-import { konfirmasi, tanya, beritahu } from "./dialog.js?v=3.16.1";
-import { buatNotifikasi, beriTahuSemuaOwner } from "./notifikasi.js?v=3.16.1";
-import { rupiah, aman, kabar, pasangFormatUang, bacaAngka, namaTampilan, tanggal } from "./ui.js?v=3.16.1";
+  cetakKoreksiRiwayatBayar, sudahLunas } from "./cetak.js?v=4.0.0";
+import { konfirmasi, tanya, beritahu } from "./dialog.js?v=4.0.0";
+import { buatNotifikasi, beriTahuSemuaOwner } from "./notifikasi.js?v=4.0.0";
+import { rupiah, aman, kabar, pasangFormatUang, bacaAngka, namaTampilan, tanggal,
+  kunciHari, keTanggal } from "./ui.js?v=4.0.0";
 
 // Master Tipe Motor bisa berisi beberapa dokumen dengan nama yang
 // SAMA (mis. satu tipe diinput ulang per warna/tahun/harga). Di form
@@ -232,7 +233,7 @@ function panelPayment(grupTipe, daftarLeasing, daftarRekening) {
         sebagai dasar hitung plafon kredit.</p>
 
       <label class="label label--gelap">Tagihan ke Leasing
-        <span class="kunci">OTR &minus; jumlah dibayar sekarang</span></label>
+        <span class="kunci">OTR &minus; diskon &minus; jumlah dibayar sekarang</span></label>
       <input class="isian isian--terang" id="s-tagihan-leasing" value="Rp 0" disabled>
 
       <div class="dua">
@@ -303,39 +304,82 @@ export async function halamanSpk(wadah) {
 
   wadah.innerHTML = `<section class="lembar">
     <div class="lembar-atas"><h2 class="judul">SPK Baru</h2></div>
-    <div class="kartu" style="margin-bottom:14px">
-      <dl class="rinci">
-        <div><dt>Nomor SPK</dt>
-          <dd>dibuat otomatis saat disimpan</dd></div>
-        <div><dt>Tanggal</dt><dd>${aman(tanggalHariIni)}</dd></div>
-      </dl>
+    <p class="petunjuk" style="margin:-8px 0 14px">${aman(tanggalHariIni)}. Nomor SPK dibuat otomatis saat disimpan.</p>
+    <div class="langkah-spk" id="tab-spk">
+      <button type="button" class="chip aktif" data-tab="customer"><b>1</b> Pembeli</button>
+      <button type="button" class="chip" data-tab="payment"><b>2</b> Kendaraan &amp; bayar</button>
+      <button type="button" class="chip" data-tab="internal"><b>3</b> Diskon &amp; lainnya</button>
     </div>
-    <div class="chip-baris" id="tab-spk">
-      <button type="button" class="chip aktif" data-tab="customer">Customer Info</button>
-      <button type="button" class="chip" data-tab="internal">Internal Info</button>
-      <button type="button" class="chip" data-tab="payment">Payment Info</button>
+    <div class="spk-dua">
+      <form id="form-spk" class="form" novalidate>
+        ${panelCustomer(saranKecamatan, saranKota)}
+        ${panelPayment(grupTipe, leasingPilihan, rekeningPilihan)}
+        ${panelInternal(agenPilihan, daftarSales)}
+        <div class="aksi aksi-langkah">
+          <button class="tombol" type="button" id="spk-mundur" hidden>Kembali</button>
+          <button class="tombol tombol--isi" type="button" id="spk-maju">Lanjut</button>
+          <button class="tombol tombol--isi" type="submit" hidden>Simpan SPK</button>
+        </div>
+      </form>
+      <aside class="spk-ringkas" id="spk-ringkas" aria-label="Ringkasan SPK"></aside>
     </div>
-    <form id="form-spk" class="form">
-      ${panelCustomer(saranKecamatan, saranKota)}
-      ${panelInternal(agenPilihan, daftarSales)}
-      ${panelPayment(grupTipe, leasingPilihan, rekeningPilihan)}
-      <div class="aksi">
-        <button class="tombol tombol--utama" type="submit">Simpan SPK</button>
-      </div>
-    </form>
   </section>`;
 
   pasangHurufBesarPelanggan(wadah, "pembeli");
   pasangHurufBesarPelanggan(wadah, "pemakai");
 
   // ── Tab ──────────────────────────────────────────────────────
+  const URUTAN = ["customer", "payment", "internal"];
+  let langkah = 0;
+  function bukaLangkah(nama) {
+    langkah = Math.max(0, URUTAN.indexOf(nama));
+    wadah.querySelectorAll("#tab-spk .chip").forEach((c) => {
+      const n = URUTAN.indexOf(c.dataset.tab);
+      c.classList.toggle("aktif", n === langkah);
+      c.classList.toggle("lewat", n < langkah);
+    });
+    wadah.querySelectorAll("#form-spk > .tab-panel").forEach((p) =>
+      (p.hidden = p.dataset.panel !== URUTAN[langkah]));
+    wadah.querySelector("#spk-mundur").hidden = langkah === 0;
+    wadah.querySelector("#spk-maju").hidden = langkah === URUTAN.length - 1;
+    wadah.querySelector('#form-spk button[type="submit"]').hidden = langkah !== URUTAN.length - 1;
+  }
+  // Kesalahan isian: buka langkahnya dulu, baru tampilkan pesannya.
+  function tolakDi(nama, pesan) {
+    bukaLangkah(nama);
+    kabar(pesan, "rem");
+  }
   wadah.querySelector("#tab-spk").addEventListener("click", (e) => {
     const t = e.target.closest("[data-tab]");
-    if (!t) return;
-    wadah.querySelectorAll(".chip").forEach((c) => c.classList.toggle("aktif", c === t));
-    wadah.querySelectorAll(".tab-panel").forEach((p) =>
-      (p.hidden = p.dataset.panel !== t.dataset.tab));
+    if (t) bukaLangkah(t.dataset.tab);
   });
+  wadah.querySelector("#spk-mundur").addEventListener("click", () => bukaLangkah(URUTAN[langkah - 1]));
+  wadah.querySelector("#spk-maju").addEventListener("click", () => {
+    if (langkah === 0 && !cekPembeli()) return;
+    bukaLangkah(URUTAN[langkah + 1]);
+    wadah.querySelector("#tab-spk").scrollIntoView({ block: "start" });
+  });
+  // Enter di tengah pengisian tidak langsung menyimpan SPK.
+  wadah.querySelector("#form-spk").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && e.target.tagName === "INPUT" && langkah < URUTAN.length - 1) {
+      e.preventDefault();
+      wadah.querySelector("#spk-maju").click();
+    }
+  });
+  function cekPembeli() {
+    const pembeli = bacaFormPelanggan(wadah, "pembeli");
+    if (!pembeli.nama) { tolakDi("customer", "Nama pembeli wajib diisi."); return false; }
+    if (!validTelepon(wadah, "pembeli", pembeli.telepon)) { bukaLangkah("customer"); return false; }
+    if (!samaEl.checked) {
+      const pemakai = bacaFormPelanggan(wadah, "pemakai");
+      if (!pemakai.nama) {
+        tolakDi("customer", "Nama pemakai wajib diisi, atau centang \"sama dengan pembeli\".");
+        return false;
+      }
+      if (!validTelepon(wadah, "pemakai", pemakai.telepon)) { bukaLangkah("customer"); return false; }
+    }
+    return true;
+  }
 
   // ── Customer: pemakai sama/tidak sama dengan pembeli ─────────
   const samaEl = wadah.querySelector("#s-sama");
@@ -518,13 +562,19 @@ export async function halamanSpk(wadah) {
   // "Tagihan ke Leasing" = OTR − jumlah dibayar sekarang (DP). Hitung
   // ulang otomatis tiap kali OTR atau jumlah DP berubah, supaya sales
   // tidak perlu hitung manual (mis. OTR 10jt, DP 3jt → tagihan 7jt).
+  // Diskon di atas batas belum berlaku sampai disetujui Owner, jadi
+  // belum ikut mengurangi tagihan.
+  function diskonBerlaku() {
+    const d = bacaAngka(diskonEl);
+    return batas !== null && d > batas ? 0 : d;
+  }
   function perbaruiTagihanLeasing() {
     if (!kreditEl.checked) return;
     const bayarTunaiTransferSama = !wadahTT.hidden;
     const jumlahBayarSaatIni = bayarTunaiTransferSama
       ? bacaAngka(jmlTunaiEl) + bacaAngka(jmlTransferEl)
       : bacaAngka(bayarEl);
-    const tagihan = Math.max(hargaOtrTerpilih - jumlahBayarSaatIni, 0);
+    const tagihan = Math.max(hargaOtrTerpilih - diskonBerlaku() - jumlahBayarSaatIni, 0);
     tagihanLeasingEl.value = rupiah(tagihan);
   }
 
@@ -535,7 +585,7 @@ export async function halamanSpk(wadah) {
   // bukan pelunasan penuh (mis. cuma DP gabungan dua metode).
   function perbaruiTransferOtomatis() {
     if (wadahTT.hidden) return; // cuma relevan kalau dua-duanya dicentang
-    const diskonSaatIni = bacaAngka(diskonEl);
+    const diskonSaatIni = diskonBerlaku();
     const targetEfektif = Math.max(hargaOtrTerpilih - diskonSaatIni, 0);
     const tunai = bacaAngka(jmlTunaiEl);
     jmlTransferEl.value = Math.max(targetEfektif - tunai, 0).toLocaleString("id-ID");
@@ -560,26 +610,45 @@ export async function halamanSpk(wadah) {
   // sebaliknya) — supaya tidak saling menimpa terus-menerus kalau
   // dua-duanya sama-sama "auto-fill" satu sama lain.
   jmlTunaiEl.addEventListener("input", perbaruiTransferOtomatis);
-  diskonEl.addEventListener("input", perbaruiTransferOtomatis);
+  diskonEl.addEventListener("input", () => {
+    perbaruiTransferOtomatis();
+    perbaruiTagihanLeasing();
+  });
+
+  // ── Ringkasan yang selalu terlihat ─────────────────────────
+  const ringkasEl = wadah.querySelector("#spk-ringkas");
+  function gambarRingkasan() {
+    const u = unitDipilihId ? daftarUnitReady.find((x) => x.id === unitDipilihId) : null;
+    const g = grupTerpilih();
+    const diskon = bacaAngka(diskonEl);
+    const berlaku = diskonBerlaku();
+    const bayar = wadahTT.hidden ? bacaAngka(bayarEl) : bacaAngka(jmlTunaiEl) + bacaAngka(jmlTransferEl);
+    const sisa = Math.max(hargaOtrTerpilih - berlaku - bayar, 0);
+    const b = (l, v) => `<div><dt>${l}</dt><dd>${v}</dd></div>`;
+    ringkasEl.innerHTML = `<h3>Ringkasan</h3><dl class="rinci">
+      ${b("Pembeli", aman(wadah.querySelector("#pembeli-nama")?.value || "-"))}
+      ${b("Unit", g ? aman(g.nama) : "-")}
+      ${b("Warna", aman(u ? u.warna : warnaManualEl.value || "-"))}
+      ${b("Status unit", !g ? "-" : u ? "Ready" : "Indent")}
+      ${b("Harga OTR", rupiah(hargaOtrTerpilih))}
+      ${diskon ? b("Diskon", rupiah(diskon) + (berlaku ? "" : " <small>(menunggu Owner)</small>")) : ""}
+      ${b("Dibayar sekarang", rupiah(bayar))}
+    </dl><p class="spk-sisa"><span>${kreditEl.checked ? "Tagihan ke leasing" : "Sisa tagihan"}</span><b>${rupiah(sisa)}</b></p>`;
+  }
+  wadah.querySelector("#form-spk").addEventListener("input", gambarRingkasan);
+  wadah.querySelector("#form-spk").addEventListener("change", gambarRingkasan);
+  wadah.querySelector("#form-spk").addEventListener("click", () => setTimeout(gambarRingkasan, 0));
+  gambarRingkasan();
 
   // ── Simpan ──────────────────────────────────────────────────
   wadah.querySelector("#form-spk").addEventListener("submit", async (e) => {
     e.preventDefault();
     const tombol = e.target.querySelector('button[type="submit"]');
 
+    if (!cekPembeli()) return;
     const pembeli = bacaFormPelanggan(wadah, "pembeli");
-    if (!pembeli.nama) {
-      kabar("Nama pembeli wajib diisi.", "rem");
-      return;
-    }
-    if (!validTelepon(wadah, "pembeli", pembeli.telepon)) return;
     const pemakaiSama = samaEl.checked;
     const pemakai = pemakaiSama ? null : bacaFormPelanggan(wadah, "pemakai");
-    if (!pemakaiSama && !pemakai.nama) {
-      kabar("Nama pemakai wajib diisi, atau centang \"sama dengan pembeli\".", "rem");
-      return;
-    }
-    if (!pemakaiSama && !validTelepon(wadah, "pemakai", pemakai.telepon)) return;
 
     const tipeId = tipeIdTerpilih;
     // Warna ikut unit yang dicentang di tabel (kalau ada stok), atau
@@ -588,7 +657,7 @@ export async function halamanSpk(wadah) {
       ? daftarUnitReady.find((u) => u.id === unitDipilihId) : null;
     const warna = unitDariTabel ? unitDariTabel.warna : wadah.querySelector("#s-warna").value;
     if (!tipeId || !warna) {
-      kabar("Pilih tipe motor, lalu centang unit atau pilih warna di tab Payment Info.", "rem");
+      tolakDi("payment", "Pilih tipe motor, lalu centang unit atau pilih warna.");
       return;
     }
 
@@ -597,15 +666,15 @@ export async function halamanSpk(wadah) {
     if (transferEl.checked) caraBayar.push("transfer");
     if (kreditEl.checked) caraBayar.push("kredit");
     if (!caraBayar.length) {
-      kabar("Pilih minimal satu cara bayar di tab Payment Info.", "rem");
+      tolakDi("payment", "Pilih minimal satu cara bayar.");
       return;
     }
     if (transferEl.checked && !wadah.querySelector("#s-rekening").value) {
-      kabar("Pilih rekening tujuan transfer.", "rem");
+      tolakDi("payment", "Pilih rekening tujuan transfer.");
       return;
     }
     if (kreditEl.checked && !wadah.querySelector("#s-leasing").value) {
-      kabar("Pilih leasing untuk pembayaran kredit.", "rem");
+      tolakDi("payment", "Pilih leasing untuk pembayaran kredit.");
       return;
     }
 
@@ -621,15 +690,17 @@ export async function halamanSpk(wadah) {
       ? bacaAngka(wadah.querySelector("#s-jml-tunai")) + bacaAngka(wadah.querySelector("#s-jml-transfer"))
       : bacaAngka(wadah.querySelector("#s-bayar"));
     if (jumlahBayarCek < DP_MINIMUM) {
-      kabar(`SPK wajib ada uang muka (DP) minimal ${rupiah(DP_MINIMUM)} ` +
-        `sebelum bisa disimpan — isi "Jumlah dibayar sekarang" di tab ` +
-        `Payment Info.`, "rem");
+      tolakDi("payment", `Uang muka (DP) minimal ${rupiah(DP_MINIMUM)}. ` +
+        `Isi "Jumlah dibayar sekarang".`);
       return;
     }
 
     tombol.disabled = true;
     tombol.textContent = "Menyimpan…";
 
+    // Dideklarasikan di LUAR try supaya blok catch bisa melepas kunci
+    // unit ini kalau penyimpanan SPK gagal di tengah jalan.
+    let unit = null;
     try {
       const t = tipeDari(tipeId);
       // Nomor SPK bulanan: SPK/2026/IX/0001 — reset tiap ganti bulan.
@@ -655,7 +726,6 @@ export async function halamanSpk(wadah) {
       }
       if (!kandidat) kandidat = await cariUnitReady(tipeId, warna);
 
-      let unit = null;
       for (let sisaCoba = 3; kandidat && sisaCoba > 0; sisaCoba--) {
         try {
           await kunciUnitTransaksi(kandidat.id, kandidat.tipeId, ref.id);
@@ -870,7 +940,7 @@ export async function halamanSpk(wadah) {
       // (mis. jaringan putus di tengah), lepas lagi kuncinya —
       // supaya unit itu tidak "menggantung" terkunci ke SPK yang
       // sebenarnya gagal tersimpan.
-      if (typeof unit !== "undefined" && unit) {
+      if (unit) {
         try { await lepasUnitTransaksi(unit.id); } catch { /* biarkan, tidak fatal */ }
       }
       kabar(err.message || "Gagal menyimpan SPK.", "rem");
@@ -964,11 +1034,16 @@ export async function pasangEditPelangganSpk(kontainer, t, muatUlang) {
       muatSemuaUnitReadyRingkas(),
       muatAgen(),
     ]);
-    daftarLeasingAktif = leasingAktif();
-    daftarRekeningAktif = rekeningAktif();
+    // Pilihan yang sedang terpakai di SPK ini tetap ditawarkan walau
+    // sudah nonaktif — tanpa ini, menyimpan form apa pun diam-diam
+    // menggantinya ke pilihan pertama di daftar.
+    const sertakan = (aktif, lama) =>
+      lama && !aktif.some((x) => x.id === lama.id) ? [lama, ...aktif] : aktif;
+    daftarLeasingAktif = sertakan(leasingAktif(), leasingDari(t.kredit?.leasingId));
+    daftarRekeningAktif = sertakan(rekeningAktif(), rekeningDari(t.rekeningId));
     if (unitSnap && unitSnap.exists()) unitSekarangNoRangka = unitSnap.data().noRangka || "";
     daftarUnitReady = unitReadySnap;
-    daftarAgenPilihan = agenAktif();
+    daftarAgenPilihan = sertakan(agenAktif(), agenDari(t.agenId));
     const snapKaryawan = await getDocs(collection(dbase, "users"));
     daftarSalesPilihan = snapKaryawan.docs
       .map((d) => ({ id: d.id, ...d.data() }))
@@ -977,6 +1052,11 @@ export async function pasangEditPelangganSpk(kontainer, t, muatUlang) {
         .filter((u) => u.aktif !== false && u.peran !== "owner" &&
           u.peran !== "biro_jasa")
       .sort((a, b) => (a.nama || "").localeCompare(b.nama || ""));
+    if (t.salesUid && t.salesUid !== sesi.uid &&
+        !daftarSalesPilihan.some((s) => s.id === t.salesUid)) {
+      daftarSalesPilihan.unshift({ id: t.salesUid, nama: t.salesNama || "-",
+        peran: t.salesPeran || "sales" });
+    }
   }
   const kredit = t.kredit || {};
   const caraBayarLama = t.caraBayar || [];
@@ -1175,9 +1255,9 @@ export async function pasangEditPelangganSpk(kontainer, t, muatUlang) {
         </select>
       </label>
       <label class="label">Tagihan ke Leasing
-        <span class="kunci">OTR &minus; DP</span></label>
+        <span class="kunci">OTR &minus; diskon &minus; DP</span></label>
       <input class="isian" id="e-tagihan-leasing-${t.id}"
-        value="${rupiah(Math.max((t.hargaOtr || 0) - dpSaatIni, 0))}" disabled>
+        value="${rupiah(Math.max(hargaEfektif(t) - dpSaatIni, 0))}" disabled>
       <div class="dua">
         <label class="label">Cicilan per bulan
           <input class="isian" id="e-cicilan-${t.id}" value="${rupiah(kredit.cicilan || 0)}">
@@ -1189,8 +1269,7 @@ export async function pasangEditPelangganSpk(kontainer, t, muatUlang) {
       </div>
       <label class="label">Tanggal survey
         <input class="isian" id="e-survey-${t.id}" type="date"
-          value="${kredit.tanggalSurvey ? kredit.tanggalSurvey.toDate?.()
-            .toISOString().slice(0, 10) || "" : ""}">
+          value="${kredit.tanggalSurvey ? kunciHari(keTanggal(kredit.tanggalSurvey)) : ""}">
       </label>
     </div>
   </div>`;
@@ -1217,9 +1296,9 @@ export async function pasangEditPelangganSpk(kontainer, t, muatUlang) {
         : "Perubahan baru berlaku setelah <b>disetujui Owner</b>."}</p>
 
     ${owner ? `<div class="chip-baris" id="e-tab-${t.id}">
-      <button type="button" class="chip aktif" data-etab="ecustomer">Customer Info</button>
-      <button type="button" class="chip" data-etab="einternal">Internal Info</button>
-      <button type="button" class="chip" data-etab="epayment">Payment Info</button>
+      <button type="button" class="chip aktif" data-etab="ecustomer">Pembeli</button>
+      <button type="button" class="chip" data-etab="epayment">Kendaraan &amp; bayar</button>
+      <button type="button" class="chip" data-etab="einternal">Diskon &amp; lainnya</button>
     </div>` : ""}
 
     <form id="form-edit-${t.id}" class="form">
@@ -1273,9 +1352,9 @@ export async function pasangEditPelangganSpk(kontainer, t, muatUlang) {
     function perbaruiTagihanLeasingEdit() {
       const otr = bacaAngka(otrEl);
       const bayar = bacaAngka(bayarEl);
-      tagihanLeasingEl.value = rupiah(Math.max(otr - bayar, 0));
+      tagihanLeasingEl.value = rupiah(Math.max(otr - bacaAngka(diskonEl) - bayar, 0));
     }
-    [otrEl, bayarEl].forEach((el) => el.addEventListener("input", perbaruiTagihanLeasingEdit));
+    [otrEl, bayarEl, diskonEl].forEach((el) => el.addEventListener("input", perbaruiTagihanLeasingEdit));
 
     const tunaiEl = kontainer.querySelector(`#e-tunai-${t.id}`);
     const transferEl = kontainer.querySelector(`#e-transfer-${t.id}`);
@@ -1438,7 +1517,8 @@ export async function pasangEditPelangganSpk(kontainer, t, muatUlang) {
       const warnaManualElCek = kontainer.querySelector(`#e-warna-manual-${t.id}`);
       const wadahWarnaManualCek = kontainer.querySelector(`#e-wadah-warna-manual-${t.id}`);
       let warnaBaru = (wadahWarnaManualCek && !wadahWarnaManualCek.hidden)
-        ? warnaManualElCek.value : (t.warna || "");
+        ? (warnaManualElCek.value || (tipeBaru === t.tipeId ? t.warna || "" : ""))
+        : (t.warna || "");
       const otrBaru = bacaAngka(kontainer.querySelector(`#e-otr-${t.id}`));
       const caraBayarBaru = ["tunai", "transfer", "kredit"].filter((c) =>
         kontainer.querySelector(`#e-${c}-${t.id}`).checked);
@@ -1461,6 +1541,11 @@ export async function pasangEditPelangganSpk(kontainer, t, muatUlang) {
       }
 
       const tipeBerubah = tipeBaru !== t.tipeId;
+      if (tipeBerubah && !warnaBaru) {
+        kabar("Pilih warna untuk tipe motor yang baru.", "rem");
+        tombol.disabled = false; tombol.textContent = "Simpan Perubahan";
+        return;
+      }
       const warnaBerubah = warnaBaru !== (t.warna || "");
 
       const lepasUnitCek = kontainer.querySelector(`#e-lepas-unit-${t.id}`).checked;
@@ -1683,7 +1768,9 @@ export async function pasangEditPelangganSpk(kontainer, t, muatUlang) {
         let unitBaruDikunci = null;
         if (perluGantiUnit) {
           if (t.unitId) {
-            try { await lepasUnitTransaksi(t.unitId); unitLamaDilepas = true; }
+            // lepasUnitPermanen: unit SPK Lunas berstatus "terjual", yang
+            // tidak bisa dilepas oleh lepasUnitTransaksi (khusus "booked").
+            try { await lepasUnitPermanen(t.unitId); unitLamaDilepas = true; }
             catch { /* unit lama sudah bukan booked, abaikan */ }
           }
           if (lepasUnitDiminta) {
@@ -1801,6 +1888,20 @@ export async function pasangEditPelangganSpk(kontainer, t, muatUlang) {
                 await updateDoc(doc(dbase, "units", unitIdEfektif), { status: "terjual" });
               } catch { /* tidak fatal, lanjut simpan SPK-nya */ }
             }
+          }
+        }
+
+        // OTR/diskon/DP bisa berubah tanpa menyentuh riwayat bayar —
+        // status lunas & status unit selalu dihitung ulang di sini.
+        if (t.kuitansiTercetak) {
+          const hasil = { ...t, ...dataBaru };
+          const lunasKini = sudahLunas(hasil);
+          dataBaru.statusBayar = lunasKini ? "lunas" : "dp";
+          if (hasil.unitId) {
+            try {
+              await updateDoc(doc(dbase, "units", hasil.unitId),
+                { status: lunasKini ? "terjual" : "booked" });
+            } catch { /* tidak fatal, SPK tetap disimpan */ }
           }
         }
 
@@ -1934,7 +2035,7 @@ export async function mintaBatalkanSpk(t, muatUlang) {
   }
 
   const totalDibayar = hitungTotalDibayar(t);
-  const lunas = (t.hargaOtr || 0) > 0 && totalDibayar >= (t.hargaOtr || 0);
+  const lunas = hargaEfektif(t) > 0 && totalDibayar >= hargaEfektif(t);
   if (lunas) {
     await beritahu({
       judul: "Tidak Bisa Dibatalkan",

@@ -13,27 +13,14 @@
 import {
   dbase, collection, doc, getDoc, getDocs, setDoc, updateDoc, query, where, limit,
   serverTimestamp, catat,
-} from "./db.js?v=3.16.1";
-import { bolehAkses, sesi } from "./auth.js?v=3.16.1";
-import { muatLeasing, leasingDari } from "./leasing.js?v=3.16.1";
-import { cetakPengajuanFaktur } from "./cetak.js?v=3.16.1";
-import { aman, kabar, tanggal } from "./ui.js?v=3.16.1";
+} from "./db.js?v=4.0.0";
+import { bolehAkses, sesi } from "./auth.js?v=4.0.0";
+import { muatLeasing, leasingDari } from "./leasing.js?v=4.0.0";
+import { dokumenBaru } from "./serah.js?v=4.0.0";
+import { cetakPengajuanFaktur } from "./cetak.js?v=4.0.0";
+import { aman, kabar, tanggal } from "./ui.js?v=4.0.0";
 
-// Isi awal dokumen_kendaraan kalau SPK ini belum pernah punya —
-// harus sama dengan dataDefault() di dokumen.js supaya Tracking
-// Dokumen tetap membaca status berkasnya dengan benar.
-function dataDefaultDokumen(t) {
-  return {
-    id: t.id, transaksiId: t.id, spkNo: t.spkNo,
-    pembeliNama: t.pembeli?.nama || "-",
-    tipeNama: t.tipeNama, warna: t.warna,
-    biroJasaId: null, biroJasaNama: null,
-    berkasStatus: "belum_diserahkan",
-    stnkStatus: "belum", bpkbStatus: "belum", platStatus: "belum",
-  };
-}
-
-async function tandaiDiajukan(t) {
+async function tandaiDiajukan({ t, unit }) {
   const ref = doc(dbase, "dokumen_kendaraan", t.id);
   const snap = await getDoc(ref);
   const tanda = {
@@ -42,7 +29,7 @@ async function tandaiDiajukan(t) {
     fakturDiajukanOlehNama: sesi?.nama || "",
   };
   if (snap.exists()) await updateDoc(ref, tanda);
-  else await setDoc(ref, { ...dataDefaultDokumen(t), ...tanda });
+  else await setDoc(ref, { ...dokumenBaru(t, unit, leasingDari(t.kredit?.leasingId)?.nama || ""), ...tanda });
 }
 
 export async function halamanFaktur(wadah) {
@@ -184,7 +171,7 @@ export async function halamanFaktur(wadah) {
     await cetakPengajuanFaktur(data.map((x) => x.t));
     // Catat tanggal diajukan (gagal mencatat tidak menggagalkan cetak).
     try {
-      await Promise.all(data.map((x) => tandaiDiajukan(x.t)));
+      await Promise.all(data.map((x) => tandaiDiajukan(x)));
       await catat("faktur_diajukan", {
         koleksi: "dokumen_kendaraan", ringkas: data.map((x) => x.t.spkNo).join(", "),
       });

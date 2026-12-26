@@ -88,7 +88,11 @@ function buka(opsi) {
 
     function tombolPapan(e) {
       if (e.key === "Escape") { e.preventDefault(); tolak(); }
-      if (e.key === "Enter" && o.jenis !== "info") { e.preventDefault(); setuju(); }
+      if (e.key === "Enter" && o.jenis !== "info") {
+        e.preventDefault();
+        // Enter saat fokus di tombol Batal berarti batal, bukan setuju.
+        if (document.activeElement === batalEl) tolak(); else setuju();
+      }
     }
 
     okeEl.addEventListener("click", setuju);

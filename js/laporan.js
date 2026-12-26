@@ -2,19 +2,19 @@
 // stok per rentang tanggal. Dari sini juga bisa cetak ulang SPK.
 
 import { dbase, collection, getDocs, query, where, orderBy, limit, doc, getDoc, updateDoc, deleteDoc, writeBatch, catat }
-  from "./db.js?v=3.16.1";
-import { rupiah, aman, tanggal, namaTampilan, kabar } from "./ui.js?v=3.16.1";
+  from "./db.js?v=4.0.0";
+import { rupiah, aman, tanggal, namaTampilan, kabar, kunciHari, awalBulan } from "./ui.js?v=4.0.0";
 import { cetakSpk, mintaCetakKuitansi, labelTombolKuitansi, sudahLunas,
   cetakUlangKuitansiTerakhir, hitungTotalDibayar, cetakTagihanLeasing,
   cetakTagihanLeasingBatch, unduhExcel, unduhPdf, hargaEfektif,
-  cetakKoreksiRiwayatBayar } from "./cetak.js?v=3.16.1";
-import { pasangEditPelangganSpk, mintaBatalkanSpk } from "./spk.js?v=3.16.1";
-import { lepasUnitPermanen } from "./stok.js?v=3.16.1";
-import { bolehAkses, sesi, konfirmasiPassword } from "./auth.js?v=3.16.1";
-import { konfirmasi, tanya } from "./dialog.js?v=3.16.1";
-import { muatRiwayatDokumen, htmlRiwayatDokumen } from "./log.js?v=3.16.1";
-import { muatLeasing, leasingDari } from "./leasing.js?v=3.16.1";
-import { muatRekening, rekeningDari } from "./rekening.js?v=3.16.1";
+  cetakKoreksiRiwayatBayar } from "./cetak.js?v=4.0.0";
+import { pasangEditPelangganSpk, mintaBatalkanSpk } from "./spk.js?v=4.0.0";
+import { lepasUnitPermanen } from "./stok.js?v=4.0.0";
+import { bolehAkses, sesi, konfirmasiPassword } from "./auth.js?v=4.0.0";
+import { konfirmasi, tanya } from "./dialog.js?v=4.0.0";
+import { muatRiwayatDokumen, htmlRiwayatDokumen } from "./log.js?v=4.0.0";
+import { muatLeasing, leasingDari } from "./leasing.js?v=4.0.0";
+import { muatRekening, rekeningDari } from "./rekening.js?v=4.0.0";
 
 // Report (unduh Excel/PDF) hanya boleh diakses Owner.
 function laporanKhususOwner() {
@@ -52,11 +52,10 @@ function badgeCaraBayar(t) {
 }
 
 function awalBulanIni() {
-  const d = new Date();
-  return new Date(d.getFullYear(), d.getMonth(), 1).toISOString().slice(0, 10);
+  return awalBulan();
 }
 function hariIni() {
-  return new Date().toISOString().slice(0, 10);
+  return kunciHari();
 }
 
 function baris(t) {
@@ -91,7 +90,7 @@ function baris(t) {
           ${LABEL_KONDISI[t.kondisiUnit] || t.kondisiUnit}</span>`}</td>
     <td style="white-space:nowrap">
       ${batal ? aman(t.alasanBatal || "-") : `
-        ${(!lunas || !t.kuitansiTercetak) ? `<button class="tombol tombol--kecil" data-kuitansi="${t.id}">
+        ${bolehAkses("cetak.dokumen") && (!lunas || !t.kuitansiTercetak) ? `<button class="tombol tombol--kecil" data-kuitansi="${t.id}">
             ${labelTombolKuitansi(t)}</button>` : ""}
         ${bolehAkses("cetak.dokumen") ? `
           <select class="isian isian--kecil" style="width:auto;display:inline-block"
@@ -303,6 +302,8 @@ async function mintaHapusSpkPermanen(t, muatUlang) {
       ringkas: `${t.spkNo} · ${aman(t.pembeli?.nama || "-")} · Alasan: ${alasan.trim()}`,
     });
     await deleteDoc(doc(dbase, "transaksi", t.id));
+    // Baris Biro Jasa & Dokumen-nya ikut dihapus supaya tidak yatim.
+    try { await deleteDoc(doc(dbase, "dokumen_kendaraan", t.id)); } catch { /* memang belum ada */ }
 
     kabar(`${t.spkNo} berhasil dihapus permanen.`, "netral");
     if (muatUlang) await muatUlang();
@@ -317,7 +318,7 @@ function formBayarCashback(id) {
   return `<form id="form-bayar-cb-${id}" class="form" style="margin-top:8px">
     <label class="label label--gelap" for="bc-tanggal-${id}">Tanggal dibayar</label>
     <input class="isian isian--terang" id="bc-tanggal-${id}" type="date"
-           value="${new Date().toISOString().slice(0, 10)}">
+           value="${kunciHari()}">
     <label class="label label--gelap" for="bc-bank-${id}">Via Bank</label>
     <input class="isian isian--terang" id="bc-bank-${id}" placeholder="mis. Transfer BCA">
     <label class="label label--gelap" for="bc-catatan-${id}">Catatan (opsional)</label>
@@ -716,12 +717,16 @@ export async function halamanLaporan(wadah) {
       peringatanEl.innerHTML = "";
     }
 
-    const totalNilai = dataTampil.reduce((s, t) => s + hargaEfektif(t), 0);
-    const jmlReady = dataTampil.filter((t) => t.kondisiUnit === "ready").length;
-    const jmlIndent = dataTampil.filter((t) => t.kondisiUnit === "indent").length;
+    // SPK batal tetap tampil di tabel, tapi TIDAK ikut dijumlahkan.
+    const aktif = dataTampil.filter((t) => t.status !== "batal");
+    const jmlBatal = dataTampil.length - aktif.length;
+    const totalNilai = aktif.reduce((s, t) => s + hargaEfektif(t), 0);
+    const jmlReady = aktif.filter((t) => t.kondisiUnit === "ready").length;
+    const jmlIndent = aktif.filter((t) => t.kondisiUnit === "indent").length;
 
     ringkasanEl.innerHTML =
-      kartuRingkas("Total SPK", dataTampil.length, rupiah(totalNilai) + " total nilai (setelah diskon)") +
+      kartuRingkas("Total SPK", aktif.length, rupiah(totalNilai) + " total nilai (setelah diskon)" +
+        (jmlBatal ? ` · ${jmlBatal} batal tidak dihitung` : "")) +
       kartuRingkas("Unit terkunci (Dipesan)", jmlReady, "stok langsung tersedia") +
       kartuRingkas("Indent", jmlIndent, "menunggu unit tiba");
 
@@ -732,7 +737,7 @@ export async function halamanLaporan(wadah) {
     barisEl.querySelectorAll("[data-kuitansi]").forEach((b) =>
       b.addEventListener("click", () => {
         const t = dataTampil.find((x) => x.id === b.dataset.kuitansi);
-        mintaCetakKuitansi(t, muat);
+        mintaCetakKuitansi(t, () => muat());
       }));
     barisEl.querySelectorAll("[data-cetak-menu]").forEach((sel) =>
       sel.addEventListener("change", () => {
@@ -792,6 +797,6 @@ export async function halamanLaporan(wadah) {
       }));
   }
 
-  wadah.querySelector("#l-terapkan").addEventListener("click", muat);
+  wadah.querySelector("#l-terapkan").addEventListener("click", () => muat());
   await muat();
 }

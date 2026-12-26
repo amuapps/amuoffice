@@ -1,6 +1,6 @@
 // ui.js — pembantu tampilan yang dipakai di seluruh aplikasi.
 
-import { ZONA } from "./config.js?v=3.16.1";
+import { ZONA } from "./config.js?v=4.0.0";
 
 // ── Uang ──────────────────────────────────────────────────────
 export function rupiah(n) {
@@ -56,11 +56,12 @@ const SATUAN = ["", "satu", "dua", "tiga", "empat", "lima",
 
 function bagi(n) {
   if (n < 10) return SATUAN[n];
-  if (n < 12) return SATUAN[n - 10] + " belas";
+  if (n === 10) return "sepuluh";
+  if (n === 11) return "sebelas";
   if (n < 20) return SATUAN[n - 10] + " belas";
   if (n < 100) {
     const p = Math.floor(n / 10), s = n % 10;
-    return (p === 1 ? "sepuluh" : SATUAN[p] + " puluh") +
+    return SATUAN[p] + " puluh" +
            (s ? " " + SATUAN[s] : "");
   }
   if (n < 200) return "seratus" + (n % 100 ? " " + bagi(n % 100) : "");
@@ -123,6 +124,13 @@ export function kunciBulan(d = new Date()) {
   return kunciHari(d).slice(0, 7); // 2026-07
 }
 
+// Tanggal 1 bulan ini (waktu showroom, bukan UTC) untuk isian
+// "Dari tanggal". Jangan pakai toISOString(): di WIB hasilnya mundur
+// satu hari.
+export function awalBulan(d = new Date()) {
+  return `${kunciBulan(d)}-01`;
+}
+
 // ── Pemberitahuan ─────────────────────────────────────────────
 // Owner sering pakai akun sendiri buat input transaksi (mis. saat
 // belum ada sales yang menangani) — di tempat-tempat yang dilihat
@@ -156,5 +164,7 @@ export function isi(idElemen, html) {
 export function aman(teks) {
   const d = document.createElement("div");
   d.textContent = teks == null ? "" : String(teks);
-  return d.innerHTML;
+  // Tanda kutip ikut diamankan: hasilnya sering dipakai di dalam
+  // atribut value="…". Tanpa ini, alamat berisi tanda kutip terpotong.
+  return d.innerHTML.replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }

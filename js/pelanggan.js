@@ -6,23 +6,23 @@
 import {
   dbase, collection, doc, getDocs, setDoc, updateDoc, writeBatch, query, where,
   orderBy, limit, serverTimestamp, catat, tandaBaru,
-} from "./db.js?v=3.16.1";
-import { bolehAkses, sesi } from "./auth.js?v=3.16.1";
-import { aman, kabar, tanggal, rupiah, pasangHurufBesar, namaTampilan } from "./ui.js?v=3.16.1";
-import { konfirmasi } from "./dialog.js?v=3.16.1";
+} from "./db.js?v=4.0.0";
+import { bolehAkses, sesi } from "./auth.js?v=4.0.0";
+import { aman, kabar, tanggal, rupiah, pasangHurufBesar, namaTampilan } from "./ui.js?v=4.0.0";
+import { konfirmasi } from "./dialog.js?v=4.0.0";
 import { cetakSpk, mintaCetakKuitansi, labelTombolKuitansi, sudahLunas,
-  cetakUlangKuitansiTerakhir } from "./cetak.js?v=3.16.1";
-import { pasangEditPelangganSpk, mintaBatalkanSpk } from "./spk.js?v=3.16.1";
-import { muatRiwayatDokumen, htmlRiwayatDokumen } from "./log.js?v=3.16.1";
+  cetakUlangKuitansiTerakhir } from "./cetak.js?v=4.0.0";
+import { pasangEditPelangganSpk, mintaBatalkanSpk } from "./spk.js?v=4.0.0";
+import { muatRiwayatDokumen, htmlRiwayatDokumen } from "./log.js?v=4.0.0";
 import { muatSaranKecamatan, muatSaranKota, tambahSaranOtomatis }
-  from "./referensi.js?v=3.16.1";
+  from "./referensi.js?v=4.0.0";
 
 let cache = [];
 
 export async function muatPelanggan(paksa = false) {
   if (cache.length && !paksa) return cache;
   const snap = await getDocs(query(
-    collection(dbase, "pelanggan"), orderBy("nama"), limit(300)
+    collection(dbase, "pelanggan"), orderBy("nama"), limit(3000)
   ));
   cache = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
   return cache;
@@ -46,7 +46,7 @@ export async function simpanPelanggan(data, id) {
   // supaya makin lama makin jarang perlu ketik manual dari nol.
   tambahSaranOtomatis("kecamatan", data.kecamatan);
   tambahSaranOtomatis("kota", data.kota);
-  await muatPelanggan(true);
+  cache = []; // dibaca ulang saat halaman Database Konsumen dibuka
   return ref.id;
 }
 

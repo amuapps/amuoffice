@@ -4,16 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport"
       content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#F3F3F3">
+<meta name="theme-color" content="#0F3B42">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <title>PT Auto Mitra Utama — Sistem Internal</title>
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="icon" href="./logo.png">
 <link rel="apple-touch-icon" href="./logo.png">
-<link rel="stylesheet" href="./css/style.css?v=3.16.1">
+<link rel="stylesheet" href="./css/style.css?v=4.0.0">
 </head>
 <body>
 
@@ -158,12 +158,12 @@
       <p class="masuk-tag">Sistem Informasi Terpadu — Dealer Vespa</p>
       <ul class="masuk-poin">
         <li>Penjualan &amp; Surat Pesanan Kendaraan</li>
-        <li>Pembelian, Inventori &amp; Serah Terima</li>
-        <li>Kas, Piutang &amp; Utang Main Dealer</li>
+        <li>Stok unit &amp; transfer antar lokasi</li>
+        <li>STNK, plat, BPKB &amp; serah terima ber-BAST</li>
       </ul>
     </div>
     <p class="masuk-kaki-brand">
-      <span id="versi">v3.16.1</span>
+      <span id="versi">v4.0.0</span>
       <span data-merek>©SRISP 2026</span>
     </p>
   </aside>
@@ -215,7 +215,7 @@
     </div>
     <nav id="nav" class="nav"></nav>
     <div class="sisi-kaki">
-      <span id="sisi-versi">v3.16.1</span>
+      <span id="sisi-versi">v4.0.0</span>
       <span data-merek>©SRISP 2026</span>
     </div>
   </aside>
@@ -234,19 +234,18 @@
           <span id="nama-pengguna" class="panel-nama">Pengguna</span>
         </div>
         <span id="lampu-peran" class="lampu lampu--sein"></span>
-        <button class="tombol tombol--sunyi" id="tombol-inbox" type="button"
-                style="position:relative" aria-label="Inbox notifikasi">
-          🔔<span id="lencana-notif" class="lencana-notif" hidden>0</span>
+        <button class="tombol-ikon" id="tombol-inbox" type="button" aria-label="Inbox notifikasi">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9a6 6 0 0 1 12 0c0 6 2 7 2 7H4s2-1 2-7m4 11a2 2 0 0 0 4 0"/></svg>
+          <span id="lencana-notif" class="lencana-notif" hidden>0</span>
         </button>
-        <button class="tombol tombol--sunyi" id="tombol-sandi" type="button">
-          Ubah Sandi
-        </button>
-        <button class="tombol tombol--sunyi" id="tombol-email" type="button">
-          Ubah Email
-        </button>
-        <button class="tombol tombol--sunyi" id="tombol-keluar" type="button">
-          Keluar
-        </button>
+        <details class="akun" id="menu-akun">
+          <summary aria-label="Menu akun"><span id="inisial-akun">A</span></summary>
+          <div class="akun-isi">
+            <button id="tombol-sandi" type="button">Ubah sandi</button>
+            <button id="tombol-email" type="button">Ubah email</button>
+            <button id="tombol-keluar" type="button">Keluar</button>
+          </div>
+        </details>
       </div>
       <div class="panel-baca" id="panel-baca">
         <span id="batas-diskon" class="baca">Batas diskon</span>
@@ -261,6 +260,7 @@
     <main id="konten" class="konten"></main>
   </div>
 
+  <nav id="nav-bawah" class="nav-bawah" aria-label="Menu utama"></nav>
   <div id="tirai" class="tirai" hidden></div>
 </div>
 
@@ -270,6 +270,6 @@
 
 <div id="kabar" class="kabar-wadah" aria-live="polite"></div>
 
-<script type="module" src="./js/app.js?v=3.16.1"></script>
+<script type="module" src="./js/app.js?v=4.0.0"></script>
 </body>
 </html>

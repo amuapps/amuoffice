@@ -1,1035 +1,890 @@
-// dokumen.js — Tracking Dokumen Kendaraan (STNK/BPKB/Plat & serah
-// terima berkas ke Biro Jasa).
+// dokumen.js — halaman "Biro Jasa & Dokumen".
 //
-// TAHAP 2 (sekarang): alur serah-terima BERKAS AWAL (KTP + Faktur)
-// dari Admin ke Biro Jasa — serahkan, batalkan (sebelum konfirmasi),
-// konfirmasi terima (Biro Jasa), tarik kembali (sesudah konfirmasi).
-// TAHAP 3 (menyusul): serah-terima dokumen JADI (STNK/BPKB/Plat)
-// dari Biro Jasa balik ke Admin.
-//
-// Satu dokumen tracking per SPK, ID-nya SAMA PERSIS dengan ID
-// dokumen SPK-nya di "transaksi" — gampang dicari-silang.
+// Satu halaman untuk seluruh perjalanan dokumen: berkas ke Biro Jasa,
+// STNK / plat / BPKB kembali ke Admin, lalu ke konsumen atau leasing.
+// Setiap tahap punya satu tombol utama; setiap serah terima cukup
+// centang lalu setuju, dan BAST terbit otomatis (lihat serah.js).
 
-import { dbase, collection, doc, getDoc, getDocs, setDoc, updateDoc, query, where,
-  serverTimestamp, catat } from "./db.js?v=3.16.1";
-import { sesi, bolehAkses, konfirmasiPassword } from "./auth.js?v=3.16.1";
-import { aman, tanggal, kabar } from "./ui.js?v=3.16.1";
-import { konfirmasi, tanya } from "./dialog.js?v=3.16.1";
-import { muatBiro, biroAktif } from "./biro.js?v=3.16.1";
-import { cetakBastBerkas, cetakBastDokumenJadi, cetakBastBerkasBanyak } from "./cetak.js?v=3.16.1";
-import { SHOWROOM } from "./config.js?v=3.16.1";
-import { muatRiwayatDokumen, htmlRiwayatDokumen } from "./log.js?v=3.16.1";
+import {
+  dbase, collection, doc, getDoc, getDocs, query, where, orderBy, limit, writeBatch,
+} from "./db.js?v=4.0.0";
+import { sesi, bolehAkses } from "./auth.js?v=4.0.0";
+import { aman, tanggal, kabar, kunciHari, keTanggal, pasangHurufBesar } from "./ui.js?v=4.0.0";
+import { tanya } from "./dialog.js?v=4.0.0";
+import { bukaPanel } from "./panel.js?v=4.0.0";
+import { muatBiro, biroAktif, biroDari } from "./biro.js?v=4.0.0";
+import { muatLeasing, leasingDari } from "./leasing.js?v=4.0.0";
+import { sudahLunas } from "./cetak.js?v=4.0.0";
+import { muatRiwayatDokumen, htmlRiwayatDokumen } from "./log.js?v=4.0.0";
+import { JENIS, BERKAS, ARAH, STATUS_BAST, namaDokumen, tampilBast } from "./bast.js?v=4.0.0";
+import {
+  DI_BIRO, BERKAS_DI_ADMIN, identitas, dokumenBaru, serahkanBerkas, serahkanDokumen,
+  terimaBast, batalkanBast, keluarkanDokumen, tarikBerkas, kembalikanKeBiro, simpanProgres,
+} from "./serah.js?v=4.0.0";
 
-export const LABEL_BERKAS = {
-  belum_diserahkan: "Belum Diserahkan",
-  diserahkan: "Menunggu Konfirmasi Biro Jasa",
-  dikonfirmasi: "Diterima Biro Jasa",
-  ditarik_kembali: "Ditarik Kembali",
-};
-export const LABEL_DOKUMEN = {
-  belum: "Belum Dikerjakan",
-  diproses: "Sedang Diproses",
-  selesai: "Selesai — Menunggu Diserahkan",
-  diserahkan: "Menunggu Konfirmasi Admin",
-  dikonfirmasi: "Diterima Admin",
-};
-const WARNA_BERKAS = {
-  belum_diserahkan: "batal", diserahkan: "booked",
-  dikonfirmasi: "ready", ditarik_kembali: "belum",
-};
-const LABEL_DOKUMEN_SINGKAT = {
-  belum: "Belum", diproses: "Diproses", selesai: "Selesai",
-  diserahkan: "Dikirim", dikonfirmasi: "Diterima",
-};
-const JENIS_DOKUMEN = [["stnk", "STNK"], ["bpkb", "BPKB"], ["plat", "Plat Nomor"]];
-const WARNA_DOKUMEN = {
-  belum: "batal", diproses: "booked", selesai: "ready",
-  diserahkan: "booked", dikonfirmasi: "ready",
-};
+const st = (dok, k) => dok[`${k}Status`] || "belum";
+const PER_HALAMAN = 60;
+const BATAS_HARI_BIRO = 30; // lewat dari ini umur berkas ditandai merah
 
-function dataDefault(t) {
+// ── Posisi dokumen (teks + warna penanda) ───────────────────────
+function posisiBerkas(dok) {
   return {
-    id: t.id, transaksiId: t.id, spkNo: t.spkNo,
-    pembeliNama: t.pembeli?.nama || "-",
-    tipeNama: t.tipeNama, warna: t.warna,
-    biroJasaId: null, biroJasaNama: null,
-    berkasStatus: "belum_diserahkan",
-    stnkStatus: "belum", bpkbStatus: "belum", platStatus: "belum",
-  };
+    belum_diserahkan: ["Di Admin", "kosong"], ditolak: ["Ditolak biro", "masalah"],
+    ditarik_kembali: ["Ditarik", "masalah"], diserahkan: ["Menunggu biro", "jalan"],
+    dikonfirmasi: ["Di biro", "biro"],
+  }[dok.berkasStatus] || ["Di Admin", "kosong"];
+}
+function posisiDokumen(dok, k) {
+  const s = st(dok, k);
+  if (s === "keluar") return [dok[`${k}KeluarKe`] === "leasing" ? "Di leasing" : "Di konsumen", "akhir"];
+  return {
+    belum: ["Belum", "kosong"], diproses: ["Diproses", "biro"], selesai: ["Jadi, di biro", "biro"],
+    diserahkan: ["Menunggu admin", "jalan"], dikonfirmasi: ["Di Admin", "admin"],
+  }[s] || ["Belum", "kosong"];
 }
 
-// Dipakai dua kali (Owner/Admin lihat semua yang boleh, Biro Jasa
-// cuma lihat yang ditugaskan ke mereka) — pembedanya sudah
-// ditegakkan di firestore.rules, jadi query di sini SENGAJA tidak
-// pakai where() tambahan buat Owner/Admin (mereka boleh lihat semua),
-// TAPI Biro Jasa WAJIB pakai where("biroJasaId","==",...) — bukan
-// cuma soal privasi, tapi Firestore memang MENOLAK TOTAL query
-// daftar tanpa where() kalau rule-nya bergantung pada field spesifik
-// begini (lihat catatan panjang di firestore.rules).
-async function muatDaftar() {
-  const qTransaksi = sesi.peran === "biro_jasa"
-    ? query(collection(dbase, "transaksi"), where("biroJasaId", "==", sesi.biroJasaId))
-    : collection(dbase, "transaksi");
-  const snapT = await getDocs(qTransaksi);
-  const semuaTransaksi = snapT.docs.map((d) => ({ id: d.id, ...d.data() }))
-    .filter((t) => t.status !== "batal")
-    // Urut berdasarkan tanggal dibuat (bukan teks No. SPK — sejak nomor
-    // pakai bulan romawi, urutan abjad "IX" vs "X" tidak lagi kronologis).
+function hariDiBiro(dok) {
+  const d = keTanggal(dok.berkasDikonfirmasiPada);
+  if (!d || dok.berkasStatus !== "dikonfirmasi") return null;
+  if (!JENIS.some(([k]) => DI_BIRO.includes(st(dok, k)))) return null;
+  return Math.max(0, Math.floor((Date.now() - d.getTime()) / 864e5));
+}
+
+// ── Tahap ───────────────────────────────────────────────────────
+// Satu SPK bisa berada di beberapa tahap sekaligus: STNK sudah siap ke
+// konsumen sementara BPKB masih di biro.
+export function tahapAdmin({ t, dok }) {
+  const h = new Set();
+  const s = JENIS.map(([k]) => st(dok, k));
+  if (t?.status === "batal") {
+    if (["diserahkan", "dikonfirmasi"].includes(dok.berkasStatus) || s.includes("diserahkan") ||
+        s.includes("dikonfirmasi")) h.add("batal");
+    if (s.includes("diserahkan")) h.add("terima"); // BAST-nya tetap harus dituntaskan
+    return h;
+  }
+  const belumJadi = s.some((x) => DI_BIRO.includes(x));
+  if (BERKAS_DI_ADMIN.includes(dok.berkasStatus)) { if (belumJadi) h.add("siap"); }
+  else if (belumJadi) h.add("biro");
+  if (s.includes("diserahkan")) h.add("terima");
+  if (st(dok, "stnk") === "dikonfirmasi" || st(dok, "plat") === "dikonfirmasi" ||
+      (st(dok, "bpkb") === "dikonfirmasi" && !dok.kredit)) h.add("konsumen");
+  if (st(dok, "bpkb") === "dikonfirmasi" && dok.kredit) h.add("leasing");
+  if (s.every((x) => x === "keluar")) h.add("selesai");
+  return h;
+}
+function tahapBiro({ dok }) {
+  const h = new Set();
+  const s = JENIS.map(([k]) => st(dok, k));
+  if (dok.berkasStatus === "diserahkan") h.add("masuk");
+  if (dok.berkasStatus === "dikonfirmasi" && s.some((x) => DI_BIRO.includes(x))) h.add("kerja");
+  if (s.includes("diserahkan")) h.add("kirim");
+  if (s.every((x) => x === "dikonfirmasi" || x === "keluar")) h.add("selesai");
+  return h;
+}
+const TAHAP_ADMIN = [
+  ["siap", "Siap ke biro", "Belum ada berkas yang perlu diserahkan ke Biro Jasa."],
+  ["biro", "Di Biro Jasa", "Tidak ada berkas yang sedang diurus Biro Jasa."],
+  ["terima", "Perlu disetujui", "Tidak ada BAST dari Biro Jasa yang menunggu persetujuan."],
+  ["konsumen", "Siap ke konsumen", "Tidak ada STNK, plat, atau BPKB yang menunggu diambil konsumen."],
+  ["leasing", "BPKB ke leasing", "Tidak ada BPKB kredit yang menunggu diserahkan ke leasing."],
+  ["selesai", "Selesai", "Belum ada SPK yang seluruh dokumennya sudah diserahkan."],
+];
+const TAHAP_BIRO = [
+  ["masuk", "Berkas masuk", "Tidak ada berkas baru yang perlu disetujui."],
+  ["kerja", "Sedang dikerjakan", "Tidak ada berkas yang sedang dikerjakan."],
+  ["kirim", "Menunggu admin", "Tidak ada BAST yang menunggu persetujuan Admin."],
+  ["selesai", "Selesai", "Belum ada SPK yang seluruh dokumennya diterima Admin."],
+];
+
+let tahapDiminta = null;
+export function aturTahapAwal(tahap) { tahapDiminta = tahap; }
+
+// ── Muat data ───────────────────────────────────────────────────
+export async function muatDaftarDokumen() {
+  if (sesi.peran === "biro_jasa") {
+    const snap = await getDocs(query(collection(dbase, "dokumen_kendaraan"),
+      where("biroJasaId", "==", sesi.biroJasaId)));
+    return snap.docs.map((d) => ({ id: d.id, t: null, dok: { id: d.id, ...d.data() } }))
+      .sort((a, b) => (b.dok.berkasDiserahkanPada?.seconds || 0) - (a.dok.berkasDiserahkanPada?.seconds || 0));
+  }
+  const [snapT, snapD] = await Promise.all([
+    getDocs(collection(dbase, "transaksi")), getDocs(collection(dbase, "dokumen_kendaraan")),
+    muatLeasing().catch(() => []),
+  ]);
+  const petaDok = new Map(snapD.docs.map((d) => [d.id, { id: d.id, ...d.data() }]));
+  const daftar = snapT.docs.map((d) => ({ id: d.id, ...d.data() }))
+    .filter((t) => t.status !== "batal" || petaDok.has(t.id))
     .sort((a, b) => (b.dibuatPada?.seconds || 0) - (a.dibuatPada?.seconds || 0));
 
-  const snapD = await getDocs(sesi.peran === "biro_jasa"
-    ? query(collection(dbase, "dokumen_kendaraan"), where("biroJasaId", "==", sesi.biroJasaId))
-    : collection(dbase, "dokumen_kendaraan"));
-  const petaDok = new Map(snapD.docs.map((d) => [d.id, { id: d.id, ...d.data() }]));
-
-  // No. Rangka/Mesin untuk kolom tabel (seperti Pengajuan Faktur).
-  // Gagal baca unit tidak menggagalkan halaman — kolomnya jadi "-".
+  // No. Rangka dibaca dari Data Unit untuk SPK yang dokumennya belum
+  // selesai; yang sudah selesai cukup memakai salinan di dokumennya.
   const petaUnit = new Map();
-  try {
-    const idUnit = [...new Set(semuaTransaksi.map((t) => t.unitId).filter(Boolean))];
-    await Promise.all(idUnit.map(async (id) => {
-      const snap = await getDoc(doc(dbase, "units", id));
-      if (snap.exists()) petaUnit.set(id, snap.data());
-    }));
-  } catch { /* abaikan */ }
-
-  return semuaTransaksi.map((t) => ({
-    t, dok: petaDok.get(t.id) || dataDefault(t),
-    unit: t.unitId ? petaUnit.get(t.unitId) || null : null,
+  await Promise.all(daftar.map(async (t) => {
+    const dok = petaDok.get(t.id);
+    const beres = dok && dok.noRangka && JENIS.every(([k]) => st(dok, k) === "keluar");
+    if (!t.unitId || beres) return;
+    try {
+      const s = await getDoc(doc(dbase, "units", t.unitId));
+      if (s.exists()) petaUnit.set(t.id, s.data());
+    } catch { /* kolom rangka memakai salinan lama */ }
   }));
+
+  const segarkan = [];
+  const hasil = daftar.map((t) => {
+    const namaL = leasingDari(t.kredit?.leasingId)?.nama || "";
+    const lama = petaDok.get(t.id);
+    if (!lama) return { id: t.id, t, dok: dokumenBaru(t, petaUnit.get(t.id), namaL), baru: true };
+    const kini = identitas(t, petaUnit.get(t.id), namaL);
+    if (!petaUnit.has(t.id)) { kini.noRangka = lama.noRangka || ""; kini.noMesin = lama.noMesin || ""; }
+    const beda = Object.keys(kini).some((k) => (lama[k] ?? null) !== (kini[k] ?? null));
+    if (beda) segarkan.push([t.id, kini]);
+    return { id: t.id, t, dok: { ...lama, ...kini } };
+  });
+  // Salinan identitas untuk Biro Jasa diperbarui kalau SPK/unit berubah.
+  // Gagal di sini tidak menghalangi halaman.
+  try {
+    for (let i = 0; i < segarkan.length; i += 200) {
+      const batch = writeBatch(dbase);
+      segarkan.slice(i, i + 200).forEach(([id, isi]) => batch.update(doc(dbase, "dokumen_kendaraan", id), isi));
+      await batch.commit();
+    }
+  } catch { /* dicoba lagi saat halaman dibuka berikutnya */ }
+  return hasil;
 }
 
-export async function halamanDokumen(wadah) {
-  const bisaAksiAdmin = bolehAkses("dokumen.konfirmasi") && sesi.peran !== "biro_jasa";
-  const bisaAksiBiro = sesi.peran === "biro_jasa";
-  const bisaLihatRiwayat = bolehAkses("log.lihat"); // Owner-only, sama seperti di tempat lain
+async function muatBastMenunggu() {
+  const syarat = [where("status", "==", "menunggu")];
+  if (sesi.peran === "biro_jasa") syarat.unshift(where("biroJasaId", "==", sesi.biroJasaId));
+  const snap = await getDocs(query(collection(dbase, "bast"), ...syarat));
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+    .sort((a, b) => (b.dibuatPada?.seconds || 0) - (a.dibuatPada?.seconds || 0));
+}
 
-  wadah.innerHTML = `<section class="lembar">
-    <div class="lembar-atas"><h2 class="judul">Tracking Dokumen Kendaraan</h2></div>
-    <p class="petunjuk">Status berkas (KTP + Faktur) dan dokumen jadi (STNK / BPKB /
-      Plat) per SPK. Centang beberapa SPK untuk aksi sekaligus, atau klik
-      <b>Detail</b> untuk riwayat & aksi per SPK.</p>
-    <div id="d-filter" class="chip-baris">
-      <button class="chip aktif" data-filter="semua">Semua</button>
-      <button class="chip" data-filter="belum_diserahkan">Belum Diserahkan</button>
-      <button class="chip" data-filter="diserahkan">Menunggu Konfirmasi</button>
-      <button class="chip" data-filter="dikonfirmasi">Sudah di Biro Jasa</button>
-      <button class="chip" data-filter="ditarik_kembali">Ditarik Kembali</button>
+// Serah terima yang masih menggantung dari versi sebelum v4 belum punya
+// BAST. Dibuatkan bentuk sementaranya supaya tetap bisa disetujui.
+function bastLama(baris) {
+  const grup = new Map();
+  baris.forEach(({ dok }) => {
+    const tambah = (arah, dokumen, pada, oleh, nama) => {
+      const kunci = `${arah}|${dok.biroJasaId}`;
+      if (!grup.has(kunci)) {
+        const biro = [dok.biroJasaNama || "-", "Biro Jasa"], admin = [nama || "Admin", "Admin showroom"];
+        const [p1, p2] = arah === "admin_biro" ? [admin, biro] : [biro, admin];
+        grup.set(kunci, { id: null, lama: true, noBast: "", arah, status: "menunggu",
+          pihak1Nama: p1[0], pihak1Sebagai: p1[1], pihak2Nama: p2[0], pihak2Sebagai: p2[1],
+          biroJasaId: dok.biroJasaId, biroJasaNama: dok.biroJasaNama || "-",
+          dibuatOleh: oleh || null, dibuatOlehNama: nama || "-", dibuatPada: pada || null, catatan: "", item: [], spkIds: [] });
+      }
+      const b = grup.get(kunci);
+      b.item.push({ spkId: dok.id, spkNo: dok.spkNo || "", pembeliNama: dok.pembeliNama || "-",
+        namaStnk: dok.namaStnk || "", nik: dok.nik || "", tipeNama: dok.tipeNama || "", warna: dok.warna || "",
+        noRangka: dok.noRangka || "", noMesin: dok.noMesin || "", noPolisi: dok.noPolisi || "",
+        noBpkb: dok.noBpkb || "", dokumen });
+      b.spkIds.push(dok.id);
+    };
+    if (dok.berkasStatus === "diserahkan" && !dok.berkasBastId) {
+      tambah("admin_biro", ["ktp", "faktur"], dok.berkasDiserahkanPada, dok.berkasDiserahkanOleh, dok.berkasDiserahkanOlehNama);
+    }
+    const antre = JENIS.map(([k]) => k).filter((k) => st(dok, k) === "diserahkan" && !dok[`${k}BastId`]);
+    if (antre.length) {
+      const k = antre[0];
+      tambah("biro_admin", antre, dok[`${k}DiserahkanPada`], dok[`${k}DiserahkanOleh`], dok[`${k}DiserahkanOlehNama`]);
+    }
+  });
+  return [...grup.values()];
+}
+
+// ── Potongan tampilan ───────────────────────────────────────────
+function jejakPosisi(dok) {
+  const tuntas = dok.berkasStatus === "dikonfirmasi" && JENIS.every(([k]) => !DI_BIRO.includes(st(dok, k)));
+  const butir = [["Berkas", tuntas ? ["Selesai", "akhir"] : posisiBerkas(dok), ""],
+    ...JENIS.map(([k, l]) => [l, posisiDokumen(dok, k),
+      k === "bpkb" ? dok.noBpkb : k === "plat" ? dok.noPolisi : ""])];
+  return `<ul class="posisi">${butir.map(([l, [teks, warna], nomor]) => `
+    <li class="posisi--${warna}"><span>${l}</span><b>${aman(teks)}</b>${
+      nomor ? `<em class="mono">${aman(nomor)}</em>` : ""}</li>`).join("")}</ul>`;
+}
+
+const kendaraan = (d) => [d.tipeNama, d.warna].filter(Boolean).join(" · ");
+
+function cekBaris(nama, nilai, label, terpilih, ket = "") {
+  return `<label class="centang"><input type="checkbox" name="${nama}" value="${aman(nilai)}"
+    ${terpilih ? "checked" : ""}><span>${label}${ket ? `<small>${ket}</small>` : ""}</span></label>`;
+}
+const tercentang = (el, nama) =>
+  [...el.querySelectorAll(`input[name="${nama}"]:checked`)].map((x) => x.value);
+
+// ── Halaman ─────────────────────────────────────────────────────
+export async function halamanDokumen(wadah) {
+  const biroSaya = sesi.peran === "biro_jasa";
+  const TAHAP = biroSaya ? TAHAP_BIRO : TAHAP_ADMIN;
+  const tahapDari = biroSaya ? tahapBiro : tahapAdmin;
+
+  wadah.innerHTML = `<section class="lembar dok-hal">
+    <div class="lembar-atas">
+      <h2 class="judul">${biroSaya ? "Berkas Saya" : "Biro Jasa & Dokumen"}</h2>
+      <button class="tombol tombol--kecil" type="button" id="d-arsip">Arsip BAST</button>
     </div>
-    <input class="isian isian--terang" id="d-cari" style="margin-bottom:10px"
-      placeholder="Cari No. SPK / nama / No. Rangka / Biro Jasa…">
-    <div id="d-massal" class="kartu" style="margin-bottom:10px;display:flex;flex-wrap:wrap;
-         align-items:center;gap:8px;background:var(--lapis)" hidden></div>
+    <div class="tahap-baris" id="d-tahap" role="tablist"></div>
+    <div class="alat-baris">
+      <input class="isian" id="d-cari" type="search" aria-label="Cari"
+        placeholder="Cari nama, No. SPK, rangka, polisi, atau BPKB">
+      ${biroSaya ? "" : `<select class="isian" id="d-biro" aria-label="Saring Biro Jasa">
+        <option value="">Semua biro</option></select>`}
+    </div>
     <div id="d-daftar"><p class="hampa">Memuat…</p></div>
+    <div id="d-massal" class="bilah-pilih" hidden></div>
   </section>`;
 
   const daftarEl = wadah.querySelector("#d-daftar");
-  const cariEl = wadah.querySelector("#d-cari");
-  const terbuka = new Set(); // baris Detail yang sedang dibuka
+  const tahapEl = wadah.querySelector("#d-tahap");
   const massalEl = wadah.querySelector("#d-massal");
-  let semuaData = [];
-  let filterAktif = "semua";
-  // ── Pilih banyak (checklist) ─────────────────────────────────
-  // Sama seperti Transfer Unit: centang beberapa SPK, lalu jalankan
-  // satu aksi untuk semuanya (satu kali konfirmasi password).
+  const cariEl = wadah.querySelector("#d-cari");
+  const saringBiroEl = wadah.querySelector("#d-biro");
+  let semua = [], bast = [], tahap = null, tampilMaks = PER_HALAMAN;
   const terpilih = new Set();
-  function bisaDipilih(dok) {
-    if (bisaAksiAdmin) {
-      return ["belum_diserahkan", "ditarik_kembali", "dikonfirmasi"].includes(dok.berkasStatus);
-    }
-    if (bisaAksiBiro) {
-      return dok.berkasStatus === "diserahkan" && dok.biroJasaId === sesi.biroJasaId;
-    }
-    return false;
-  }
+  const ambil = (id) => semua.find((x) => x.id === id);
 
-  // muatBiro() cuma dibutuhkan buat dropdown "Serahkan ke Biro Jasa"
-  // (Admin/Owner) — Biro Jasa sendiri TIDAK diberi izin baca daftar
-  // Master Biro Jasa (rules Firestore sengaja Owner-only, supaya satu
-  // Biro Jasa tidak bisa mengintip data Biro Jasa lain). Kalau
-  // dipanggil tanpa syarat di sini, sesi Biro Jasa langsung gagal
-  // total begitu buka halaman ini.
-  if (bisaAksiAdmin) await muatBiro();
-
-  function tandaDok(dok, k) {
-    const st = dok[`${k}Status`] || "belum";
-    return `<span class="tanda tanda--${WARNA_DOKUMEN[st] || "batal"}"
-      title="${aman(LABEL_DOKUMEN[st] || st)}">${aman(LABEL_DOKUMEN_SINGKAT[st] || st)}</span>`;
-  }
-
-  // Satu SPK = dua baris tabel: baris ringkas (seperti Pengajuan
-  // Faktur) + baris Detail (tersembunyi) berisi rincian, tombol aksi,
-  // dokumen jadi & riwayat — isi yang dulu ada di kartu.
-  function baris({ t, dok, unit }) {
-    const pilih = bisaDipilih(dok);
-    const buka = terbuka.has(t.id);
-    const dokJadi = dok.berkasStatus === "dikonfirmasi" || dok.berkasStatus === "ditarik_kembali";
-    return `<tr class="${buka ? "d-baris-buka" : ""}">
-      <td>${pilih ? `<input type="checkbox" class="d-pilih" value="${t.id}"
-        ${terpilih.has(t.id) ? "checked" : ""} title="Pilih untuk aksi massal">` : ""}</td>
-      <td class="mono">${aman(t.spkNo)}</td>
-      <td>${tanggal(t.dibuatPada)}</td>
-      <td>${aman(t.pembeli?.nama || "-")}</td>
-      <td>${aman(t.tipeNama)}<br><span class="petunjuk" style="margin:0">${aman(t.warna || "")}</span></td>
-      <td class="mono">${unit ? aman(unit.noRangka || "-") : `<span class="tanda tanda--booked">Indent</span>`}</td>
-      <td>${aman(dok.biroJasaNama || "-")}</td>
-      <td><span class="tanda tanda--${WARNA_BERKAS[dok.berkasStatus] || "netral"}">
-        ${LABEL_BERKAS[dok.berkasStatus] || aman(dok.berkasStatus)}</span></td>
-      <td>${dokJadi ? tandaDok(dok, "stnk") : "-"}</td>
-      <td>${dokJadi ? tandaDok(dok, "bpkb") : "-"}</td>
-      <td>${dokJadi ? tandaDok(dok, "plat") : "-"}</td>
-      <td><button class="tombol tombol--kecil ${buka ? "tombol--isi" : ""}" type="button"
-        data-buka="${t.id}">Detail ${buka ? "▴" : "▾"}</button></td>
-    </tr>
-    <tr data-rinci="${t.id}" ${buka ? "" : "hidden"}>
-      <td></td>
-      <td colspan="11" class="d-rinci-sel">
-        <div class="lembar">
-        <dl class="rinci" style="margin-top:0;max-width:640px">
-          <div><dt>Biro Jasa</dt><dd>${aman(dok.biroJasaNama || "— belum ditugaskan —")}</dd></div>
-          ${unit ? `<div><dt>No. Rangka / Mesin</dt><dd class="mono">${aman(unit.noRangka || "-")}
-            / ${aman(unit.noMesin || "-")}</dd></div>` : ""}
-          ${dok.berkasDiserahkanPada ? `<div><dt>Diserahkan</dt>
-            <dd>${tanggal(dok.berkasDiserahkanPada)} oleh ${aman(dok.berkasDiserahkanOlehNama)}</dd></div>` : ""}
-          ${dok.berkasDikonfirmasiPada ? `<div><dt>Dikonfirmasi</dt>
-            <dd>${tanggal(dok.berkasDikonfirmasiPada)}</dd></div>` : ""}
-          ${dok.berkasDitarikPada ? `<div><dt>Ditarik Kembali</dt>
-            <dd>${tanggal(dok.berkasDitarikPada)} — ${aman(dok.berkasDitarikAlasan)}</dd></div>` : ""}
-          ${dok.fakturDiajukanPada ? `<div><dt>Faktur diajukan</dt>
-            <dd>${tanggal(dok.fakturDiajukanPada)}</dd></div>` : ""}
-        </dl>
-        <div class="aksi aksi--rapat" data-aksi-wadah="${t.id}"></div>
-        ${dokJadi ? `
-          <div style="margin-top:10px;padding-top:10px;border-top:1px dashed var(--garis)">
-            <p class="d-judul" style="font-size:12.5px">Dokumen Jadi (STNK / BPKB / Plat)</p>
-            <dl class="rinci" style="max-width:640px">
-              ${JENIS_DOKUMEN.map(([k, label]) => `<div><dt>${label}</dt>
-                <dd><span class="tanda tanda--${WARNA_DOKUMEN[dok[`${k}Status`]] || "batal"}">
-                  ${LABEL_DOKUMEN[dok[`${k}Status`]] || "Belum Dikerjakan"}</span></dd></div>`).join("")}
-              ${dok.noPolisi ? `<div><dt>No. Polisi</dt><dd class="mono">${aman(dok.noPolisi)}</dd></div>` : ""}
-            </dl>
-            <div class="aksi aksi--rapat" data-aksi-dok-wadah="${t.id}"></div>
-          </div>` : ""}
-        ${bisaLihatRiwayat ? `<button type="button" class="tombol tombol--kecil tombol--sunyi"
-          style="margin-top:10px" data-toggle-riwayat="${t.id}">Lihat Riwayat Perubahan ▾</button>
-          <div data-log-wadah="${t.id}" hidden></div>` : ""}
-        </div>
-      </td>
-    </tr>`;
-  }
-
-  function pasangAksi(t, dok, wadahAksi) {
-    const tombol = [];
-    if (bisaAksiAdmin) {
-      if (dok.berkasStatus === "belum_diserahkan" || dok.berkasStatus === "ditarik_kembali") {
-        tombol.push(`<button class="tombol tombol--kecil tombol--isi" data-serahkan="${t.id}">
-          Serahkan ke Biro Jasa</button>`);
-      }
-      if (dok.berkasStatus === "diserahkan") {
-        tombol.push(`<button class="tombol tombol--kecil" data-batalkan="${t.id}">
-          Batalkan (Belum Dikonfirmasi)</button>`);
-      }
-      if (dok.berkasStatus === "dikonfirmasi") {
-        tombol.push(`<button class="tombol tombol--kecil tombol--bahaya" data-tarik="${t.id}">
-          Tarik Kembali</button>`);
-        tombol.push(`<button class="tombol tombol--kecil" data-cetak-bast="${t.id}">
-          Cetak BAST</button>`);
-      }
-    }
-    if (bisaAksiBiro && dok.biroJasaId === sesi.biroJasaId) {
-      if (dok.berkasStatus === "diserahkan") {
-        tombol.push(`<button class="tombol tombol--kecil tombol--isi" data-konfirmasi="${t.id}">
-          Konfirmasi Terima Berkas</button>`);
-      }
-      // "Cetak BAST" SENGAJA cuma buat Admin/Owner (lihat blok di
-      // atas) — Biro Jasa TIDAK diberi akses cetak dari sini.
-    }
-    wadahAksi.innerHTML = tombol.join("");
-
-    const btnSerahkan = wadahAksi.querySelector(`[data-serahkan]`);
-    if (btnSerahkan) btnSerahkan.addEventListener("click", () => aksiSerahkan(t, dok, wadahAksi));
-    const btnBatalkan = wadahAksi.querySelector(`[data-batalkan]`);
-    if (btnBatalkan) btnBatalkan.addEventListener("click", () => aksiBatalkan(t, dok));
-    const btnKonfirmasi = wadahAksi.querySelector(`[data-konfirmasi]`);
-    if (btnKonfirmasi) btnKonfirmasi.addEventListener("click", () => aksiKonfirmasi(t, dok));
-    const btnTarik = wadahAksi.querySelector(`[data-tarik]`);
-    if (btnTarik) btnTarik.addEventListener("click", () => aksiTarikKembali(t, dok));
-    const btnCetak = wadahAksi.querySelector(`[data-cetak-bast]`);
-    if (btnCetak) btnCetak.addEventListener("click", () => cetakBastBerkas(t, dok));
-  }
-
-  // ── Aksi tingkat DOKUMEN (STNK/BPKB/Plat) ───────────────────
-  function pasangAksiDokumen(t, dok, wadahAksiDok) {
-    // Kalau BERKAS-nya sudah ditarik kembali, bagian STNK/BPKB/Plat
-    // TETAP terlihat (biar riwayatnya jelas, tidak seolah menghilang
-    // begitu saja) — tapi TIDAK BISA DIKERJAKAN lagi sama sekali,
-    // apa pun statusnya sekarang. Wajar, karena berkas fisiknya
-    // (KTP+Faktur) sudah tidak lagi di tangan Biro Jasa.
-    if (dok.berkasStatus === "ditarik_kembali") {
-      wadahAksiDok.innerHTML = `<p class="petunjuk" style="margin:0">
-        Berkas sudah ditarik kembali — bagian ini terkunci, tidak bisa
-        dikerjakan sampai berkas diserahkan ulang.</p>`;
-      return;
-    }
-
-    const tombol = [];
-    const biroBoleh = bisaAksiBiro && dok.biroJasaId === sesi.biroJasaId;
-
-    if (biroBoleh) {
-      JENIS_DOKUMEN.forEach(([k, label]) => {
-        const status = dok[`${k}Status`] || "belum";
-        if (status === "belum") {
-          tombol.push(`<button class="tombol tombol--kecil" data-mulai="${k}">
-            Mulai Proses ${label}</button>`);
-        }
-        if (status === "diproses") {
-          tombol.push(`<button class="tombol tombol--kecil" data-selesai="${k}">
-            Tandai Selesai ${label}</button>`);
-          tombol.push(`<button class="tombol tombol--kecil" data-batal-proses="${k}">
-            ↩ Urungkan (${label} Belum Diproses)</button>`);
-        }
-        if (status === "selesai") {
-          tombol.push(`<button class="tombol tombol--kecil" data-batal-selesai="${k}">
-            ↩ Urungkan (${label} Belum Selesai)</button>`);
-        }
-        if (status === "diserahkan") {
-          tombol.push(`<button class="tombol tombol--kecil" data-batal-serah-dok="${k}">
-            Batalkan Serah ${label} (Belum Dikonfirmasi)</button>`);
-        }
-      });
-      const adaYangSelesai = JENIS_DOKUMEN.some(([k]) => dok[`${k}Status`] === "selesai");
-      if (adaYangSelesai) {
-        tombol.push(`<button class="tombol tombol--kecil tombol--isi" data-serahkan-dok="1">
-          Serahkan Dokumen ke Admin</button>`);
-      }
-    }
-    if (bisaAksiAdmin) {
-      JENIS_DOKUMEN.forEach(([k, label]) => {
-        if (dok[`${k}Status`] === "dikonfirmasi") {
-          tombol.push(`<button class="tombol tombol--kecil tombol--bahaya" data-tarik-dok="${k}">
-            Tarik Kembali ${label}</button>`);
-        }
-      });
-      const adaYangDiserahkan = JENIS_DOKUMEN.some(([k]) => dok[`${k}Status`] === "diserahkan");
-      if (adaYangDiserahkan) {
-        tombol.push(`<button class="tombol tombol--kecil tombol--isi" data-konfirmasi-dok="1">
-          Konfirmasi Terima Dokumen</button>`);
-      }
-      const adaYangDikonfirmasi = JENIS_DOKUMEN.some(([k]) => dok[`${k}Status`] === "dikonfirmasi");
-      if (adaYangDikonfirmasi) {
-        tombol.push(`<button class="tombol tombol--kecil" data-cetak-bast-dok="1">
-          Cetak BAST Dokumen</button>`);
-      }
-    }
-    wadahAksiDok.innerHTML = tombol.join("");
-
-    wadahAksiDok.querySelectorAll("[data-mulai]").forEach((b) =>
-      b.addEventListener("click", () => aksiMulaiProses(t, dok, b.dataset.mulai)));
-    wadahAksiDok.querySelectorAll("[data-selesai]").forEach((b) =>
-      b.addEventListener("click", () => aksiTandaiSelesai(t, dok, b.dataset.selesai)));
-    wadahAksiDok.querySelectorAll("[data-batal-proses]").forEach((b) =>
-      b.addEventListener("click", () => aksiUrungkanStatus(t, b.dataset.batalProses, "belum")));
-    wadahAksiDok.querySelectorAll("[data-batal-selesai]").forEach((b) =>
-      b.addEventListener("click", () => aksiUrungkanStatus(t, b.dataset.batalSelesai, "diproses")));
-    wadahAksiDok.querySelectorAll("[data-batal-serah-dok]").forEach((b) =>
-      b.addEventListener("click", () => aksiBatalSerahDokumen(t, b.dataset.batalSerahDok)));
-    wadahAksiDok.querySelectorAll("[data-tarik-dok]").forEach((b) =>
-      b.addEventListener("click", () => aksiTarikKembaliDokumen(t, dok, b.dataset.tarikDok)));
-    const btnSerahkanDok = wadahAksiDok.querySelector("[data-serahkan-dok]");
-    if (btnSerahkanDok) btnSerahkanDok.addEventListener("click", () =>
-      aksiSerahkanDokumen(t, dok, wadahAksiDok));
-    const btnKonfirmasiDok = wadahAksiDok.querySelector("[data-konfirmasi-dok]");
-    if (btnKonfirmasiDok) btnKonfirmasiDok.addEventListener("click", () =>
-      aksiKonfirmasiDokumen(t, dok, wadahAksiDok));
-    const btnCetakDok = wadahAksiDok.querySelector("[data-cetak-bast-dok]");
-    if (btnCetakDok) btnCetakDok.addEventListener("click", () => {
-      const jenisDikonfirmasi = JENIS_DOKUMEN
-        .filter(([k]) => dok[`${k}Status`] === "dikonfirmasi").map(([k]) => k);
-      cetakBastDokumenJadi(t, dok, jenisDikonfirmasi);
-    });
-  }
-
-  function dataSaring() {
-    const kata = cariEl.value.trim().toLowerCase();
-    return semuaData.filter(({ t, dok, unit }) => {
-      if (filterAktif !== "semua" && dok.berkasStatus !== filterAktif) return false;
-      if (!kata) return true;
-      return [t.spkNo, t.pembeli?.nama, t.tipeNama, t.warna, unit?.noRangka,
-        unit?.noMesin, dok.biroJasaNama, dok.noPolisi]
-        .some((x) => String(x || "").toLowerCase().includes(kata));
-    });
-  }
-
-  async function gambarUlang() {
-    const dataTampil = dataSaring();
-    const bisaPilihTampil = dataTampil.filter((x) => bisaDipilih(x.dok));
-    const semuaTercentang = bisaPilihTampil.length > 0 &&
-      bisaPilihTampil.every((x) => terpilih.has(x.t.id));
-    daftarEl.innerHTML = dataTampil.length
-      ? `<div style="overflow-x:auto"><table class="tabel tabel--dokumen">
-          <thead><tr>
-            <th>${bisaPilihTampil.length ? `<input type="checkbox" id="d-semua"
-              title="Pilih semua yang tampil" ${semuaTercentang ? "checked" : ""}>` : ""}</th>
-            <th>No. SPK</th><th>Tanggal</th><th>Atas Nama</th><th>Unit / Warna</th>
-            <th>No. Rangka</th><th>Biro Jasa</th><th>Status Berkas</th>
-            <th>STNK</th><th>BPKB</th><th>Plat</th><th></th>
-          </tr></thead>
-          <tbody>${dataTampil.map(baris).join("")}</tbody>
-        </table></div>`
-      : `<div class="hampa"><p>Tidak ada SPK di kategori ini.</p></div>`;
-    gambarMassal(dataTampil);
-    daftarEl.querySelector("#d-semua")?.addEventListener("change", (e) => {
-      bisaPilihTampil.forEach((x) => {
-        if (e.target.checked) terpilih.add(x.t.id); else terpilih.delete(x.t.id);
-      });
-      gambarUlang();
-    });
-    daftarEl.querySelectorAll("[data-buka]").forEach((b) => b.addEventListener("click", () => {
-      const id = b.dataset.buka;
-      const r = daftarEl.querySelector(`[data-rinci="${id}"]`);
-      const buka = !terbuka.has(id);
-      if (buka) terbuka.add(id); else terbuka.delete(id);
-      if (r) r.hidden = !buka;
-      b.classList.toggle("tombol--isi", buka);
-      b.textContent = `Detail ${buka ? "▴" : "▾"}`;
-      b.closest("tr").classList.toggle("d-baris-buka", buka);
-    }));
-    dataTampil.forEach(({ t, dok }) => {
-      const wadahAksi = daftarEl.querySelector(`[data-aksi-wadah="${t.id}"]`);
-      if (wadahAksi) pasangAksi(t, dok, wadahAksi);
-      const wadahAksiDok = daftarEl.querySelector(`[data-aksi-dok-wadah="${t.id}"]`);
-      if (wadahAksiDok) pasangAksiDokumen(t, dok, wadahAksiDok);
-      // Riwayat Perubahan SENGAJA tidak langsung dimuat — bisa jadi
-      // sangat panjang kalau semua SPK ditampilkan sekaligus. Baru
-      // diambil & digambar begitu tombolnya diklik (dan cuma sekali,
-      // dicache dataset.dimuat supaya klik berikutnya tidak nge-fetch
-      // ulang, cukup toggle sembunyikan/tampilkan).
-      const tombolRiwayat = daftarEl.querySelector(`[data-toggle-riwayat="${t.id}"]`);
-      if (tombolRiwayat) {
-        tombolRiwayat.addEventListener("click", async () => {
-          const wadahLog = daftarEl.querySelector(`[data-log-wadah="${t.id}"]`);
-          if (!wadahLog) return;
-          const sedangTerbuka = !wadahLog.hidden;
-          if (sedangTerbuka) {
-            wadahLog.hidden = true;
-            tombolRiwayat.textContent = "Lihat Riwayat Perubahan ▾";
-            return;
-          }
-          wadahLog.hidden = false;
-          tombolRiwayat.textContent = "Sembunyikan Riwayat Perubahan ▴";
-          if (!wadahLog.dataset.dimuat) {
-            wadahLog.innerHTML = `<p class="hampa">Memuat…</p>`;
-            const riw = await muatRiwayatDokumen("dokumen_kendaraan", t.id, 8);
-            wadahLog.innerHTML = htmlRiwayatDokumen(riw) ||
-              `<p class="hampa">Belum ada riwayat.</p>`;
-            wadahLog.dataset.dimuat = "1";
-          }
-        });
-      }
-    });
-  }
+  if (!biroSaya) await muatBiro();
 
   async function muat() {
-    daftarEl.innerHTML = `<p class="hampa">Memuat…</p>`;
-    semuaData = await muatDaftar();
-    // Buang pilihan yang sudah tidak valid (status berubah).
-    [...terpilih].forEach((id) => {
-      const x = semuaData.find((d) => d.t.id === id);
-      if (!x || !bisaDipilih(x.dok)) terpilih.delete(id);
-    });
-    await gambarUlang();
-  }
-
-  // ── Bilah aksi massal ────────────────────────────────────────
-  function dataTerpilih() {
-    return semuaData.filter((x) => terpilih.has(x.t.id));
-  }
-  function gambarMassal(dataTampil) {
-    const bisaPilihTampil = dataTampil.filter((x) => bisaDipilih(x.dok));
-    if (!bisaPilihTampil.length && !terpilih.size) { massalEl.hidden = true; return; }
-    massalEl.hidden = false;
-    const pilih = dataTerpilih();
-    const nSerah = pilih.filter((x) => ["belum_diserahkan", "ditarik_kembali"].includes(x.dok.berkasStatus)).length;
-    const nBast = pilih.filter((x) => x.dok.berkasStatus === "dikonfirmasi").length;
-    const nKonf = pilih.filter((x) => x.dok.berkasStatus === "diserahkan").length;
-    massalEl.innerHTML = `
-      <b style="margin-right:auto">${pilih.length} SPK dipilih</b>
-      ${bisaAksiAdmin ? `
-        <select class="isian isian--terang" id="d-massal-biro" style="width:auto;min-width:170px">
-          <option value="">— Biro Jasa —</option>
-          ${biroAktif().map((b) => `<option value="${b.id}">${aman(b.nama)}</option>`).join("")}
-        </select>
-        <button class="tombol tombol--kecil tombol--isi" id="d-massal-serah" ${nSerah ? "" : "disabled"}>
-          Serahkan ke Biro Jasa (${nSerah})</button>
-        <button class="tombol tombol--kecil" id="d-massal-bast" ${nBast ? "" : "disabled"}>
-          Cetak BAST gabungan (${nBast})</button>` : ""}
-      ${bisaAksiBiro ? `
-        <button class="tombol tombol--kecil tombol--isi" id="d-massal-konf" ${nKonf ? "" : "disabled"}>
-          Konfirmasi terima berkas (${nKonf})</button>` : ""}
-      ${pilih.length ? `<button class="tombol tombol--kecil tombol--sunyi" id="d-massal-kosong">
-        Batal pilih</button>` : ""}`;
-
-    massalEl.querySelector("#d-massal-kosong")?.addEventListener("click", () => {
-      terpilih.clear(); gambarUlang();
-    });
-    massalEl.querySelector("#d-massal-serah")?.addEventListener("click", aksiSerahkanMassal);
-    massalEl.querySelector("#d-massal-bast")?.addEventListener("click", () =>
-      cetakBastBerkasBanyak(dataTerpilih().filter((x) => x.dok.berkasStatus === "dikonfirmasi")));
-    massalEl.querySelector("#d-massal-konf")?.addEventListener("click", aksiKonfirmasiMassal);
-  }
-
-  daftarEl.addEventListener("change", (e) => {
-    if (!e.target.classList.contains("d-pilih")) return;
-    if (e.target.checked) terpilih.add(e.target.value); else terpilih.delete(e.target.value);
-    const dataTampil = dataSaring();
-    const semuaEl = daftarEl.querySelector("#d-semua");
-    if (semuaEl) {
-      const bisa = dataTampil.filter((x) => bisaDipilih(x.dok));
-      semuaEl.checked = bisa.length > 0 && bisa.every((x) => terpilih.has(x.t.id));
+    const [baris, menunggu] = await Promise.all([muatDaftarDokumen(), muatBastMenunggu()]);
+    semua = baris;
+    bast = [...menunggu, ...bastLama(baris)];
+    terpilih.clear();
+    if (saringBiroEl) {
+      const nilai = saringBiroEl.value;
+      const peta = new Map(semua.filter((x) => x.dok.biroJasaId)
+        .map((x) => [x.dok.biroJasaId, x.dok.biroJasaNama]));
+      saringBiroEl.innerHTML = `<option value="">Semua biro</option>` +
+        [...peta].map(([id, n]) => `<option value="${aman(id)}">${aman(n)}</option>`).join("");
+      saringBiroEl.value = peta.has(nilai) ? nilai : "";
+      saringBiroEl.hidden = peta.size < 2;
     }
-    gambarMassal(dataTampil);
-  });
+    const isi = (k) => semua.some((x) => tahapDari(x).has(k));
+    if (tahapDiminta) { tahap = tahapDiminta; tahapDiminta = null; }
+    if (!tahap) {
+      const urutan = biroSaya ? ["masuk", "kerja", "kirim"] : ["terima", "siap", "konsumen", "leasing", "biro"];
+      tahap = urutan.find(isi) || urutan[0];
+    }
+    gambar();
+  }
 
-  async function mintaPassword() {
-    const password = await tanya({
-      judul: "Konfirmasi Password", pesan: "Masukkan password Anda.",
-      petunjuk: "Password", tipeIsian: "password",
-    });
-    if (password === null) return false;
-    try {
-      await konfirmasiPassword(password);
+  function saring() {
+    const kata = cariEl.value.trim().toLowerCase();
+    const biro = saringBiroEl?.value || "";
+    return semua.filter((x) => {
+      if (biro && x.dok.biroJasaId !== biro) return false;
+      if (kata) {
+        const d = x.dok;
+        return [d.spkNo, d.pembeliNama, d.namaStnk, d.tipeNama, d.warna, d.noRangka, d.noMesin,
+          d.noPolisi, d.noBpkb, d.biroJasaNama, d.leasingNama]
+          .some((v) => String(v || "").toLowerCase().includes(kata));
+      }
       return true;
-    } catch {
-      kabar("Password salah.", "rem");
+    });
+  }
+
+  function gambar() {
+    const tersaring = saring();
+    const hitung = Object.fromEntries(TAHAP.map(([k]) => [k, 0]));
+    let nBatal = 0;
+    tersaring.forEach((x) => tahapDari(x).forEach((k) => {
+      if (k === "batal") nBatal++; else hitung[k]++;
+    }));
+    const daftarTahap = [...TAHAP, ...(nBatal || tahap === "batal"
+      ? [["batal", "SPK batal", "Tidak ada berkas dari SPK batal yang perlu ditarik."]] : [])];
+    hitung.batal = nBatal;
+    const perlu = new Set(biroSaya ? ["masuk"] : ["terima", "konsumen", "leasing", "batal"]);
+    tahapEl.innerHTML = daftarTahap.map(([k, l]) => `
+      <button type="button" role="tab" class="tahap ${k === tahap ? "tahap--aktif" : ""} ${
+        perlu.has(k) && hitung[k] ? "tahap--perlu" : ""}" aria-selected="${k === tahap}" data-tahap="${k}">
+        <b>${hitung[k]}</b><span>${l}</span></button>`).join("");
+
+    const baris = tersaring.filter((x) => tahapDari(x).has(tahap));
+    const arahKartu = { terima: "biro_admin", masuk: "admin_biro", kirim: "biro_admin", biro: "admin_biro" }[tahap];
+    const idTampil = new Set(baris.map((x) => x.id));
+    const kartu = arahKartu ? bast.filter((b) => b.arah === arahKartu && b.item.some((i) => idTampil.has(i.spkId))) : [];
+    const cumaKartu = tahap === "terima" || tahap === "masuk" || tahap === "kirim";
+    let html = kartu.map(kartuBast).join("");
+    if (!cumaKartu) {
+      // Yang masih menunggu biro sudah terwakili kartu BAST di atasnya.
+      const diKartu = new Set(kartu.flatMap((b) => b.item.map((i) => i.spkId)));
+      let sisa = baris.filter((x) => !diKartu.has(x.id));
+      if (tahap === "leasing") {
+        sisa = [...sisa].sort((a, b) => (a.dok.leasingNama || "").localeCompare(b.dok.leasingNama || ""));
+      }
+      if (tahap === "biro" || tahap === "kerja") {
+        sisa = [...sisa].sort((a, b) => (hariDiBiro(b.dok) ?? -1) - (hariDiBiro(a.dok) ?? -1));
+      }
+      let grup = null;
+      html += sisa.slice(0, tampilMaks).map((x) => {
+        const kepala = tahap === "leasing" && x.dok.leasingId !== grup
+          ? `<div class="grup-kepala"><b>${aman(x.dok.leasingNama || "Leasing belum dipilih")}</b>
+              <button type="button" class="tautan" data-pilih-leasing="${aman(x.dok.leasingId || "")}">Pilih semua</button></div>` : "";
+        grup = x.dok.leasingId;
+        return kepala + barisSpk(x);
+      }).join("");
+      if (sisa.length > tampilMaks) {
+        html += `<button type="button" class="tombol muat-lagi" id="d-lagi">Tampilkan ${
+          Math.min(PER_HALAMAN, sisa.length - tampilMaks)} lagi dari ${sisa.length}</button>`;
+      }
+    }
+    const kosong = (daftarTahap.find(([k]) => k === tahap) || [])[2];
+    daftarEl.innerHTML = html ? `<div class="dok-daftar">${html}</div>`
+      : `<div class="hampa"><p>${cariEl.value.trim() ? "Tidak ada yang cocok dengan pencarian." : kosong}</p></div>`;
+    gambarMassal();
+  }
+
+  // Tombol utama per baris, sesuai tahap yang sedang dibuka.
+  const AKSI = {
+    siap: ["Serahkan ke biro", (x) => panelBerkas(x)],
+    biro: ["Catat progres", (x) => panelProgres(x[0])],
+    konsumen: ["Serahkan ke konsumen", (x) => panelKonsumen(x[0])],
+    leasing: ["Serahkan ke leasing", (x) => panelLeasing(x)],
+    batal: ["Tarik berkas", (x) => aksiTarik(x[0])],
+    kerja: ["Serahkan ke admin", (x) => panelDokumenJadi(x)],
+  };
+  const BISA_BANYAK = biroSaya ? ["kerja"] : ["siap", "leasing", "biro"];
+
+  function barisSpk(x) {
+    const { t, dok } = x;
+    const indent = !biroSaya && tahap === "siap" && !t.unitId;
+    const hari = hariDiBiro(dok);
+    const tanda = [];
+    if (tahap === "siap" && !indent && !dok.fakturDiajukanPada) tanda.push(["Faktur belum diajukan", "booked"]);
+    if (indent) tanda.push(["Indent, belum ada unit", "batal"]);
+    if (dok.berkasCatatanTolak && dok.berkasStatus === "ditolak") tanda.push([`Ditolak: ${dok.berkasCatatanTolak}`, "belum"]);
+    if (biroSaya && dok.spkBatal) tanda.push(["SPK batal, kembalikan berkas ke Admin", "belum"]);
+    if (hari !== null) tanda.push([hari ? `${hari} hari di biro` : "Masuk biro hari ini", hari > BATAS_HARI_BIRO ? "belum" : "batal"]);
+    if (dok.estimasiSelesai && hari !== null) tanda.push([`Target ${tanggal(dok.estimasiSelesai)}`,
+      dok.estimasiSelesai < kunciHari() ? "belum" : "batal"]);
+    if (!biroSaya) {
+      if (["konsumen", "leasing"].includes(tahap)) tanda.push([dok.kredit ? "Kredit" : "Cash", dok.kredit ? "kredit" : "cash"]);
+      if (tahap === "konsumen" && !dok.kredit && !sudahLunas(t)) tanda.push(["Belum lunas", "belum"]);
+      if (dok.biroJasaNama && tahap !== "siap") tanda.push([dok.biroJasaNama, "batal"]);
+    }
+    const terkunci = biroSaya && dok.spkBatal;
+    const aksi = terkunci ? null : AKSI[tahap];
+    const pilih = !terkunci && BISA_BANYAK.includes(tahap) && !(tahap === "biro" && dok.berkasStatus !== "dikonfirmasi");
+    return `<article class="dok-baris ${terpilih.has(x.id) ? "dok-baris--pilih" : ""}">
+      ${pilih ? `<label class="dok-cek"><input type="checkbox" class="d-pilih" value="${x.id}"
+        ${terpilih.has(x.id) ? "checked" : ""} ${indent ? "disabled" : ""}
+        aria-label="Pilih ${aman(dok.spkNo)}"></label>` : ""}
+      <div class="dok-siapa">
+        <button type="button" class="dok-nama" data-rinci="${x.id}">${aman(dok.pembeliNama)}</button>
+        <p><span class="mono">${aman(dok.spkNo)}</span> · ${aman(kendaraan(dok))}</p>
+        <p class="mono dok-rangka">${aman(dok.noRangka || "")}</p>
+        ${tanda.length ? `<p class="dok-tanda">${tanda.map(([l, w]) =>
+          `<span class="tanda tanda--${w}">${aman(l)}</span>`).join("")}</p>` : ""}
+        ${dok.catatanBiro && ["biro", "kerja"].includes(tahap) ? `<p class="dok-catatan">${aman(dok.catatanBiro)}</p>` : ""}
+      </div>
+      ${jejakPosisi(dok)}
+      <div class="dok-aksi">
+        ${aksi && !indent ? `<button type="button" class="tombol ${tahap === "biro" ? "" : "tombol--isi"}"
+          data-aksi="${x.id}">${aksi[0]}</button>` : ""}
+        ${tahap === "kerja" && !terkunci ? `<button type="button" class="tombol" data-progres="${x.id}">Progres</button>` : ""}
+        <button type="button" class="tombol tombol--polos" data-rinci="${x.id}">Rincian</button>
+      </div>
+    </article>`;
+  }
+
+  function kartuBast(b) {
+    const i = bast.indexOf(b);
+    const penerima = biroSaya ? b.arah === "admin_biro" : b.arah === "biro_admin";
+    return `<article class="bast-kartu ${penerima ? "bast-kartu--perlu" : ""}">
+      <header><div><b class="mono">${aman(b.noBast || "Belum ber-BAST")}</b>
+        <span>${aman(b.arah === "biro_admin" ? `Dari ${b.biroJasaNama}` : biroSaya ? `Dari ${b.dibuatOlehNama}` : `Ke ${b.biroJasaNama}`)}
+          · ${tanggal(b.dibuatPada)}</span></div>
+        <span class="tanda tanda--booked">${penerima ? "Menunggu persetujuan Anda" : "Menunggu diterima"}</span></header>
+      <ul>${b.item.map((x) => `<li><b>${aman(x.pembeliNama)}</b>
+        <span class="mono">${aman(x.spkNo)}</span>
+        <span>${x.dokumen.map((k) => aman(namaDokumen(k))).join(", ")}${
+          x.noPolisi && b.arah === "biro_admin" ? ` · <span class="mono">${aman(x.noPolisi)}</span>` : ""}</span></li>`).join("")}</ul>
+      <footer>
+        ${penerima ? `<button type="button" class="tombol tombol--isi" data-bast-terima="${i}">Periksa &amp; setujui</button>` : ""}
+        ${!penerima && !biroSaya ? `<button type="button" class="tombol" data-bast-terima="${i}">Biro sudah tanda tangan di kertas</button>` : ""}
+        ${b.id ? `<button type="button" class="tombol tombol--polos" data-bast-lihat="${i}">Lihat BAST</button>` : ""}
+        ${penerima ? "" : `<button type="button" class="tombol tombol--polos" data-bast-batal="${i}">Batalkan</button>`}
+      </footer>
+    </article>`;
+  }
+
+  function gambarMassal() {
+    const n = terpilih.size;
+    massalEl.hidden = !n;
+    if (!n) return;
+    const label = tahap === "biro" ? "Terima dokumen langsung" : (AKSI[tahap] || [""])[0];
+    massalEl.innerHTML = `<b>${n} SPK dipilih</b>
+      <button type="button" class="tombol tombol--polos" id="d-kosong">Batal pilih</button>
+      <button type="button" class="tombol tombol--isi" id="d-jalan">${label}</button>`;
+    massalEl.querySelector("#d-kosong").addEventListener("click", () => { terpilih.clear(); gambar(); });
+    massalEl.querySelector("#d-jalan").addEventListener("click", () => {
+      const x = [...terpilih].map(ambil).filter(Boolean);
+      if (tahap === "biro") panelDokumenJadi(x); else AKSI[tahap][1](x);
+    });
+  }
+
+  async function beres(b, pesan) {
+    kabar(pesan, "netral");
+    if (b) tampilBast(b);
+    try { await muat(); } catch (err) {
+      kabar("Tersimpan, tapi daftar gagal dimuat ulang: " + err.message, "rem");
+    }
+  }
+
+  // ── Panel: berkas ke Biro Jasa ────────────────────────────────
+  function panelBerkas(baris) {
+    const daftarBiro = biroAktif();
+    if (!daftarBiro.length) { kabar("Belum ada Biro Jasa aktif. Tambahkan di Master Biro Jasa.", "rem"); return; }
+    const tanpaFaktur = baris.filter((x) => !x.dok.fakturDiajukanPada);
+    bukaPanel({
+      judul: "Serahkan berkas ke Biro Jasa", sub: `${baris.length} SPK`,
+      isi: `
+        <label class="label" for="pb-biro">Biro Jasa</label>
+        <select class="isian" id="pb-biro">
+          ${daftarBiro.length > 1 ? `<option value="">Pilih Biro Jasa</option>` : ""}
+          ${daftarBiro.map((b) => `<option value="${b.id}">${aman(b.nama)}</option>`).join("")}
+        </select>
+        <fieldset class="cek-grup"><legend>Berkas yang diserahkan</legend>
+          ${BERKAS.map(([k, l]) => cekBaris("pb-berkas", k, l, k === "ktp" || k === "faktur")).join("")}
+        </fieldset>
+        ${tanpaFaktur.length ? `<p class="peringatan">Faktur belum tercatat diajukan:
+          ${tanpaFaktur.map((x) => aman(x.dok.spkNo)).join(", ")}. Pastikan fakturnya memang sudah ada.</p>` : ""}
+        <ul class="pg-daftar">${baris.map((x) => `<li><b>${aman(x.dok.pembeliNama)}</b>
+          <span class="mono">${aman(x.dok.spkNo)}</span><span>${aman(kendaraan(x.dok))}</span></li>`).join("")}</ul>
+        <label class="label" for="pb-catatan">Catatan (opsional)</label>
+        <input class="isian" id="pb-catatan">
+        <fieldset class="cek-grup">${cekBaris("pb-langsung", "1", "Biro sudah menerima langsung", false,
+          "Untuk biro yang tidak memakai aplikasi. Tanda tangannya di kertas BAST.")}</fieldset>`,
+      pernyataan: "Dengan menyetujui, berkas di atas saya serahkan dan BAST terbit.",
+      oke: "Setuju & terbitkan BAST",
+      pasang(el) {
+        const pilih = el.querySelector("#pb-biro");
+        const sesuaikan = () => {
+          const b = biroDari(pilih.value);
+          // akunUid === null: Owner sudah membuka Master Biro Jasa dan biro ini memang tanpa akun.
+          el.querySelector('input[name="pb-langsung"]').checked = !!b && b.akunUid === null;
+        };
+        pilih.addEventListener("change", sesuaikan);
+        sesuaikan();
+      },
+      async setuju(el) {
+        const b = await serahkanBerkas({
+          baris, biro: biroDari(el.querySelector("#pb-biro").value),
+          kelengkapan: tercentang(el, "pb-berkas"), catatan: el.querySelector("#pb-catatan").value.trim(),
+          langsung: tercentang(el, "pb-langsung").length > 0,
+        });
+        await beres(b, `${b.noBast} terbit.`);
+      },
+    });
+  }
+
+  // ── Panel: STNK / plat / BPKB jadi ────────────────────────────
+  function panelDokumenJadi(baris) {
+    const siap = baris.filter((x) => x.dok.berkasStatus === "dikonfirmasi");
+    if (!siap.length) return;
+    if (new Set(siap.map((x) => x.dok.biroJasaId)).size > 1) {
+      kabar("Satu BAST hanya untuk satu Biro Jasa. Saring per biro dulu.", "rem");
+      return;
+    }
+    bukaPanel({
+      judul: biroSaya ? "Serahkan dokumen ke Admin" : `Terima dokumen dari ${siap[0].dok.biroJasaNama}`,
+      sub: biroSaya ? "Centang yang Anda bawa sekarang" : "Untuk biro yang tidak memakai aplikasi",
+      isi: siap.map(({ id, dok }) => {
+        const bisa = JENIS.filter(([k]) => DI_BIRO.includes(st(dok, k)));
+        const ada = (...k) => bisa.some(([x]) => k.includes(x));
+        return `<section class="pg-spk" data-spk="${id}">
+          <h3>${aman(dok.pembeliNama)}</h3>
+          <p><span class="mono">${aman(dok.spkNo)}</span> · ${aman(kendaraan(dok))}</p>
+          <div class="cek-sejajar">${bisa.map(([k, l]) =>
+            cekBaris(`jd-${id}`, k, l, st(dok, k) === "selesai")).join("")}</div>
+          <div class="dua">
+            ${ada("stnk", "plat") ? `<div data-untuk="nopol"><label class="label" for="np-${id}">No. Polisi</label>
+              <input class="isian mono" id="np-${id}" value="${aman(dok.noPolisi || "")}" placeholder="BL 1234 AB" autocomplete="off"></div>` : ""}
+            ${ada("bpkb") ? `<div data-untuk="nobpkb"><label class="label" for="nb-${id}">No. BPKB</label>
+              <input class="isian mono" id="nb-${id}" value="${aman(dok.noBpkb || "")}" placeholder="S-01234567" autocomplete="off"></div>` : ""}
+          </div></section>`;
+      }).join("") + `<label class="label" for="jd-catatan">Catatan (opsional)</label>
+        <input class="isian" id="jd-catatan">`,
+      pernyataan: biroSaya ? "Dengan menyetujui, dokumen yang dicentang saya serahkan dan BAST terbit."
+        : "Dengan menyetujui, dokumen yang dicentang sudah saya terima dan BAST terbit.",
+      oke: "Setuju & terbitkan BAST",
+      pasang(el) {
+        el.querySelectorAll(".pg-spk").forEach((s) => {
+          const atur = () => {
+            const c = tercentang(s, `jd-${s.dataset.spk}`);
+            const tampil = (n, ya) => { const e = s.querySelector(`[data-untuk="${n}"]`); if (e) e.hidden = !ya; };
+            tampil("nopol", c.includes("stnk") || c.includes("plat"));
+            tampil("nobpkb", c.includes("bpkb"));
+          };
+          s.addEventListener("change", atur);
+          atur();
+          s.querySelectorAll("input.mono").forEach(pasangHurufBesar);
+        });
+      },
+      async setuju(el) {
+        const nilai = (id) => (el.querySelector(`#${CSS.escape(id)}`)?.value || "").trim().replace(/\s+/g, " ").toUpperCase();
+        const b = await serahkanDokumen({
+          baris: siap.map(({ id, dok }) => ({ id, dok, dokumen: tercentang(el, `jd-${id}`),
+            noPolisi: nilai(`np-${id}`) || dok.noPolisi || "", noBpkb: nilai(`nb-${id}`) || dok.noBpkb || "" })),
+          catatan: el.querySelector("#jd-catatan").value.trim(),
+        });
+        await beres(b, `${b.noBast} terbit.${biroSaya ? " Menunggu disetujui Admin." : ""}`);
+      },
+    });
+  }
+
+  // ── Panel: menyetujui penerimaan BAST ─────────────────────────
+  function panelTerima(b) {
+    const mewakili = b.arah === "admin_biro" && !biroSaya;
+    bukaPanel({
+      judul: mewakili ? `Catat diterima ${b.biroJasaNama}` : "Periksa & setujui penerimaan",
+      sub: `${b.noBast || "BAST baru"} · ${b.arah === "biro_admin" ? `dari ${b.biroJasaNama}` : `dari ${b.dibuatOlehNama}`}`,
+      isi: `<p class="petunjuk">Cocokkan dengan fisiknya. Hilangkan centang untuk yang tidak ada.</p>
+        ${b.item.map((i) => `<section class="pg-spk">
+          <h3>${aman(i.pembeliNama)}</h3>
+          <p><span class="mono">${aman(i.spkNo)}</span> · ${aman(kendaraan(i))}</p>
+          <div class="cek-sejajar">${i.dokumen.map((k) => cekBaris(`tr-${i.spkId}`, k, aman(namaDokumen(k)), true,
+            aman(b.arah === "biro_admin" ? (k === "bpkb" ? i.noBpkb : i.noPolisi) || "" : ""))).join("")}</div>
+        </section>`).join("")}
+        <label class="label" for="tr-catatan">Catatan <span class="kunci">wajib kalau ada yang tidak dicentang</span></label>
+        <input class="isian" id="tr-catatan">`,
+      pernyataan: mewakili ? "Dengan menyetujui, BAST kertas sudah ditandatangani Biro Jasa."
+        : "Dengan menyetujui, yang dicentang sudah saya terima.",
+      oke: "Setuju, sudah diterima",
+      async setuju(el) {
+        const terima = new Map(b.item.map((i) => [i.spkId, tercentang(el, `tr-${i.spkId}`)]));
+        const hasil = await terimaBast(b, terima, el.querySelector("#tr-catatan").value.trim());
+        await beres(hasil, `${hasil.noBast} ${hasil.status === "ditolak" ? "dicatat tidak diterima." : "disetujui."}`);
+      },
+    });
+  }
+
+  // ── Panel: ke konsumen ────────────────────────────────────────
+  function panelKonsumen(x) {
+    const { t, dok } = x;
+    const lunas = sudahLunas(t);
+    const bisa = JENIS.filter(([k]) => st(dok, k) === "dikonfirmasi" && !(k === "bpkb" && dok.kredit));
+    const kunciBpkb = !lunas && sesi.peran !== "owner";
+    bukaPanel({
+      judul: "Serahkan ke konsumen", sub: `${dok.pembeliNama} · ${dok.spkNo}`,
+      isi: `
+        <fieldset class="cek-grup"><legend>Dokumen yang diambil</legend>
+          ${bisa.map(([k, l]) => cekBaris("ks-dok", k, l, !(k === "bpkb" && !lunas),
+            aman((k === "bpkb" ? dok.noBpkb : dok.noPolisi) || ""))).join("")}
+        </fieldset>
+        ${!dok.kredit && !lunas ? `<p class="peringatan">SPK ini belum lunas.${bisa.some(([k]) => k === "bpkb")
+          ? ` BPKB ${kunciBpkb ? "baru bisa diserahkan setelah lunas." : "sebaiknya ditahan sampai lunas."}` : ""}</p>` : ""}
+        ${dok.kredit ? `<p class="petunjuk">Penjualan kredit: BPKB diserahkan ke ${aman(dok.leasingNama || "leasing")}, bukan ke konsumen.</p>` : ""}
+        <label class="label" for="ks-hub">Diambil oleh</label>
+        <select class="isian" id="ks-hub">
+          <option>Pembeli</option><option>Keluarga</option><option>Kuasa / wakil</option></select>
+        <div class="dua">
+          <div><label class="label" for="ks-nama">Nama penerima</label>
+            <input class="isian" id="ks-nama" value="${aman(dok.pembeliNama)}"></div>
+          <div><label class="label" for="ks-hp">No. HP</label>
+            <input class="isian mono" id="ks-hp" inputmode="tel" value="${aman(t.pembeli?.telepon || "")}"></div>
+        </div>
+        <label class="label" for="ks-catatan">Catatan (opsional)</label>
+        <input class="isian" id="ks-catatan">`,
+      pernyataan: "Dengan menyetujui, dokumen yang dicentang saya serahkan dan BAST terbit untuk ditandatangani penerima.",
+      oke: "Setuju & terbitkan BAST",
+      pasang(el) {
+        pasangHurufBesar(el.querySelector("#ks-nama"));
+        if (kunciBpkb) { const b = el.querySelector('input[value="bpkb"]'); if (b) b.disabled = true; }
+        el.querySelector("#ks-hub").addEventListener("change", (e) => {
+          const sendiri = e.target.value === "Pembeli";
+          el.querySelector("#ks-nama").value = sendiri ? dok.pembeliNama : "";
+          el.querySelector("#ks-hp").value = sendiri ? t.pembeli?.telepon || "" : "";
+          if (!sendiri) el.querySelector("#ks-nama").focus();
+        });
+      },
+      async setuju(el) {
+        const hub = el.querySelector("#ks-hub").value;
+        const b = await keluarkanDokumen({
+          arah: "admin_konsumen", baris: [{ ...x, dokumen: tercentang(el, "ks-dok") }],
+          penerima: { nama: el.querySelector("#ks-nama").value.trim(), kontak: el.querySelector("#ks-hp").value.trim(),
+            sebagai: hub === "Pembeli" ? "Pembeli" : `${hub}, mewakili ${dok.pembeliNama}` },
+          catatan: el.querySelector("#ks-catatan").value.trim(),
+        });
+        await beres(b, `${b.noBast} terbit.`);
+      },
+    });
+  }
+
+  // ── Panel: BPKB ke leasing ────────────────────────────────────
+  function panelLeasing(baris) {
+    const id = baris[0].dok.leasingId;
+    if (!id) { kabar("Leasing SPK ini belum dipilih. Lengkapi dulu lewat Riwayat SPK.", "rem"); return; }
+    if (baris.some((x) => x.dok.leasingId !== id)) {
+      kabar("Satu BAST untuk satu leasing. Pilih SPK dari leasing yang sama.", "rem");
+      return;
+    }
+    const leasing = { id, nama: baris[0].dok.leasingNama || leasingDari(id)?.nama || "Leasing" };
+    bukaPanel({
+      judul: `Serahkan BPKB ke ${leasing.nama}`, sub: `${baris.length} BPKB`,
+      isi: `<fieldset class="cek-grup"><legend>BPKB yang diserahkan</legend>
+          ${baris.map(({ id: spk, dok }) => cekBaris("ls-spk", spk, aman(dok.pembeliNama), true,
+            `<span class="mono">${aman(dok.noBpkb || "tanpa nomor")}</span> · ${aman(dok.spkNo)}`)).join("")}</fieldset>
+        <div class="dua">
+          <div><label class="label" for="ls-nama">Nama petugas leasing</label><input class="isian" id="ls-nama"></div>
+          <div><label class="label" for="ls-hp">No. HP</label><input class="isian mono" id="ls-hp" inputmode="tel"></div>
+        </div>
+        <label class="label" for="ls-ket">No. surat / tanda terima leasing (opsional)</label>
+        <input class="isian" id="ls-ket">
+        <label class="label" for="ls-catatan">Catatan (opsional)</label><input class="isian" id="ls-catatan">`,
+      pernyataan: "Dengan menyetujui, BPKB yang dicentang saya serahkan dan BAST terbit untuk ditandatangani leasing.",
+      oke: "Setuju & terbitkan BAST",
+      pasang(el) { pasangHurufBesar(el.querySelector("#ls-nama")); },
+      async setuju(el) {
+        const pilih = new Set(tercentang(el, "ls-spk"));
+        const b = await keluarkanDokumen({
+          arah: "admin_leasing", leasing,
+          baris: baris.filter((x) => pilih.has(x.id)).map((x) => ({ ...x, dokumen: ["bpkb"] })),
+          penerima: { nama: el.querySelector("#ls-nama").value.trim(), kontak: el.querySelector("#ls-hp").value.trim(),
+            ket: el.querySelector("#ls-ket").value.trim() },
+          catatan: el.querySelector("#ls-catatan").value.trim(),
+        });
+        await beres(b, `${b.noBast} terbit.`);
+      },
+    });
+  }
+
+  // ── Panel: progres pengerjaan ─────────────────────────────────
+  function panelProgres(x) {
+    const { dok } = x;
+    if (dok.berkasStatus !== "dikonfirmasi") { kabar("Berkas belum disetujui Biro Jasa.", "rem"); return; }
+    const PILIHAN = [["belum", "Belum"], ["diproses", "Diproses"], ["selesai", "Jadi"]];
+    bukaPanel({
+      judul: "Progres pengerjaan", sub: `${dok.pembeliNama} · ${dok.spkNo}`,
+      isi: `${JENIS.map(([k, l]) => DI_BIRO.includes(st(dok, k)) ? `<fieldset class="ruas"><legend>${l}</legend>
+          ${PILIHAN.map(([v, t]) => `<label><input type="radio" name="pr-${k}" value="${v}"
+            ${st(dok, k) === v ? "checked" : ""}><span>${t}</span></label>`).join("")}</fieldset>`
+          : `<p class="petunjuk"><b>${l}:</b> ${aman(posisiDokumen(dok, k)[0])}</p>`).join("")}
+        <div class="dua">
+          <div><label class="label" for="pr-np">No. Polisi</label>
+            <input class="isian mono" id="pr-np" value="${aman(dok.noPolisi || "")}"></div>
+          <div><label class="label" for="pr-nb">No. BPKB</label>
+            <input class="isian mono" id="pr-nb" value="${aman(dok.noBpkb || "")}"></div>
+        </div>
+        <label class="label" for="pr-est">Target selesai</label>
+        <input class="isian" id="pr-est" type="date" value="${aman(dok.estimasiSelesai || "")}">
+        <label class="label" for="pr-cat">Catatan / kendala</label>
+        <input class="isian" id="pr-cat" value="${aman(dok.catatanBiro || "")}" placeholder="mis. antre cek fisik Samsat">`,
+      oke: "Simpan progres",
+      pasang(el) { el.querySelectorAll("input.mono").forEach(pasangHurufBesar); },
+      async setuju(el) {
+        const isian = { noPolisi: el.querySelector("#pr-np").value.trim(), noBpkb: el.querySelector("#pr-nb").value.trim(),
+          estimasiSelesai: el.querySelector("#pr-est").value, catatanBiro: el.querySelector("#pr-cat").value.trim() };
+        JENIS.forEach(([k]) => { isian[k] = el.querySelector(`input[name="pr-${k}"]:checked`)?.value; });
+        await simpanProgres(x.id, isian);
+        await beres(null, "Progres tersimpan.");
+      },
+    });
+  }
+
+  // ── Aksi beralasan ────────────────────────────────────────────
+  async function denganAlasan(judul, pesan, jalankan, sukses) {
+    const alasan = await tanya({ judul, pesan, petunjuk: "Alasan", oke: "Lanjutkan" });
+    if (alasan === null) return false;
+    try {
+      await jalankan(alasan.trim());
+      await beres(null, sukses);
+      return true;
+    } catch (err) {
+      kabar(err.message || "Gagal diproses.", "rem");
       return false;
     }
   }
+  const aksiBatalBast = (b) => denganAlasan("Batalkan BAST",
+    `${aman(b.noBast || "Serah terima ini")} dibatalkan dan dokumennya kembali ke pihak yang menyerahkan. Tulis alasannya.`,
+    (a) => batalkanBast(b, a), "BAST dibatalkan.");
+  const aksiTarik = (x) => {
+    if (!["diserahkan", "dikonfirmasi"].includes(x.dok.berkasStatus)) return panelRinci(x);
+    return denganAlasan("Tarik berkas dari Biro Jasa",
+      `Pastikan berkas fisik ${aman(x.dok.spkNo)} sudah Anda terima kembali dari ${aman(x.dok.biroJasaNama || "biro")}. Tulis alasannya.`,
+      (a) => tarikBerkas(x.id, a), "Berkas ditarik kembali.");
+  };
 
-  async function aksiSerahkanMassal() {
-    const idBiro = massalEl.querySelector("#d-massal-biro").value;
-    if (!idBiro) { kabar("Pilih Biro Jasa dulu.", "rem"); return; }
-    const biro = biroAktif().find((b) => b.id === idBiro);
-    const daftar = dataTerpilih().filter((x) =>
-      ["belum_diserahkan", "ditarik_kembali"].includes(x.dok.berkasStatus));
-    if (!daftar.length) return;
-    const lanjut = await konfirmasi({
-      judul: "Serahkan Berkas (Massal)",
-      pesan: `Menyerahkan berkas (KTP + Faktur) <b>${daftar.length} SPK</b> ke Biro Jasa
-        <b>${aman(biro.nama)}</b>:<br>${daftar.map((x) => aman(x.t.spkNo)).join(", ")}`,
-      oke: "Ya, Serahkan",
+  // ── Panel rincian ─────────────────────────────────────────────
+  function panelRinci(x) {
+    const { t, dok } = x;
+    const jejak = [];
+    const catat = (pada, teks) => { if (pada) jejak.push([keTanggal(pada), teks]); };
+    catat(dok.fakturDiajukanPada, "Faktur diajukan");
+    catat(dok.berkasDiserahkanPada, `Berkas diserahkan ${dok.berkasDiserahkanOlehNama || "Admin"} ke ${dok.biroJasaNama || "biro"}`);
+    catat(dok.berkasDikonfirmasiPada, `Berkas ${dok.berkasStatus === "ditolak" ? "ditolak" : "diterima"} ${dok.berkasDikonfirmasiOlehNama || "biro"}`);
+    catat(dok.berkasDitarikPada, `Berkas ditarik kembali: ${dok.berkasDitarikAlasan || "-"}`);
+    // Dokumen yang berpindah bersamaan ditulis dalam satu baris.
+    const gabung = new Map();
+    const catatDok = (pada, l, teks) => {
+      if (!pada) return;
+      const kunci = `${keTanggal(pada).getTime()}|${teks}`;
+      if (!gabung.has(kunci)) gabung.set(kunci, [pada, [], teks]);
+      gabung.get(kunci)[1].push(l);
+    };
+    JENIS.forEach(([k, l]) => {
+      const s = st(dok, k);
+      if (!DI_BIRO.includes(s)) catatDok(dok[`${k}DiserahkanPada`], l, "diserahkan biro");
+      if (["dikonfirmasi", "keluar"].includes(s)) catatDok(dok[`${k}DikonfirmasiPada`], l, `diterima ${dok[`${k}DikonfirmasiOlehNama`] || "Admin"}`);
+      if (s === "keluar") catatDok(dok[`${k}KeluarPada`], l, `diserahkan ke ${dok[`${k}KeluarNama`] || "penerima"}`);
     });
-    if (!lanjut || !(await mintaPassword())) return;
-    let ok = 0;
-    for (const { t } of daftar) {
-      try {
-        await setDoc(doc(dbase, "dokumen_kendaraan", t.id), {
-          ...dataDefault(t),
-          biroJasaId: biro.id, biroJasaNama: biro.nama,
-          berkasStatus: "diserahkan",
-          berkasDiserahkanPada: serverTimestamp(),
-          berkasDiserahkanOleh: sesi.uid, berkasDiserahkanOlehNama: sesi.nama,
-        }, { merge: true });
-        await updateDoc(doc(dbase, "transaksi", t.id), {
-          biroJasaId: biro.id, biroJasaNama: biro.nama,
+    gabung.forEach(([pada, daftar, teks]) => catat(pada, `${daftar.join(", ")} ${teks}`));
+    jejak.sort((a, b) => a[0] - b[0]);
+    const idBast = new Set([dok.berkasBastId, ...JENIS.flatMap(([k]) =>
+      [dok[`${k}BastId`], biroSaya ? null : dok[`${k}KeluarBastId`]])].filter(Boolean));
+    const diAdmin = JENIS.filter(([k]) => st(dok, k) === "dikonfirmasi");
+    const batal = t?.status === "batal";
+
+    const p = bukaPanel({
+      judul: dok.pembeliNama, sub: `${dok.spkNo} · ${kendaraan(dok)}`,
+      isi: `${batal ? `<p class="peringatan">SPK ini sudah dibatalkan.</p>` : ""}
+        ${jejakPosisi(dok)}
+        <dl class="rinci">
+          <div><dt>No. Rangka</dt><dd class="mono">${aman(dok.noRangka || "-")}</dd></div>
+          <div><dt>No. Mesin</dt><dd class="mono">${aman(dok.noMesin || "-")}</dd></div>
+          ${dok.namaStnk && dok.namaStnk !== dok.pembeliNama ? `<div><dt>Pemakai</dt><dd>${aman(dok.namaStnk)}</dd></div>` : ""}
+          <div><dt>NIK pembeli</dt><dd class="mono">${aman(dok.nik || "-")}</dd></div>
+          <div><dt>No. Polisi</dt><dd class="mono">${aman(dok.noPolisi || "-")}</dd></div>
+          <div><dt>No. BPKB</dt><dd class="mono">${aman(dok.noBpkb || "-")}</dd></div>
+          ${biroSaya ? "" : `<div><dt>Penjualan</dt><dd>${dok.kredit ? `Kredit, ${aman(dok.leasingNama || "-")}` : "Cash"} ·
+            ${sudahLunas(t) ? "lunas" : "belum lunas"}</dd></div>`}
+          <div><dt>Biro Jasa</dt><dd>${aman(dok.biroJasaNama || "-")}</dd></div>
+          ${dok.catatanBiro ? `<div><dt>Catatan biro</dt><dd>${aman(dok.catatanBiro)}</dd></div>` : ""}
+        </dl>
+        <h3 class="pg-sub-judul">Perjalanan</h3>
+        ${jejak.length ? `<ol class="linimasa">${jejak.map(([d, x2]) => `<li><time>${tanggal(d)}</time>${aman(x2)}</li>`).join("")}</ol>`
+          : `<p class="petunjuk">Belum ada serah terima.</p>`}
+        <h3 class="pg-sub-judul">BAST</h3>
+        <div id="rc-bast">${idBast.size ? `<p class="petunjuk">Memuat…</p>` : `<p class="petunjuk">Belum ada BAST.</p>`}</div>
+        ${biroSaya ? "" : `<h3 class="pg-sub-judul">Koreksi</h3><div class="aksi aksi--rapat rc-koreksi">
+          ${["diserahkan", "dikonfirmasi"].includes(dok.berkasStatus)
+            ? `<button type="button" class="tombol tombol--kecil" data-tarik>Tarik berkas dari biro</button>` : ""}
+          ${dok.berkasStatus === "dikonfirmasi" ? diAdmin.map(([k, l]) =>
+            `<button type="button" class="tombol tombol--kecil" data-kembali="${k}">Kembalikan ${l} ke biro</button>`).join("") : ""}
+          </div>
+          ${bolehAkses("log.lihat") ? `<details class="rc-log"><summary>Log perubahan</summary><div></div></details>` : ""}`}`,
+      pasang(el) {
+        el.querySelector("[data-tarik]")?.addEventListener("click", () => { p.tutup(); aksiTarik(x); });
+        el.querySelectorAll("[data-kembali]").forEach((b) => b.addEventListener("click", () => {
+          p.tutup();
+          denganAlasan(`Kembalikan ${namaDokumen(b.dataset.kembali)} ke biro`, "Dokumen dianggap kembali ke Biro Jasa untuk diperbaiki. Tulis alasannya.",
+            (a) => kembalikanKeBiro(x.id, b.dataset.kembali, a), "Dokumen dikembalikan ke biro.");
+        }));
+        const kor = el.querySelector(".rc-koreksi");
+        if (kor && !kor.children.length) kor.innerHTML = `<p class="petunjuk">Tidak ada yang bisa dikoreksi di tahap ini.</p>`;
+        const log = el.querySelector(".rc-log");
+        log?.addEventListener("toggle", async () => {
+          if (!log.open || log.dataset.muat) return;
+          log.dataset.muat = "1";
+          log.querySelector("div").innerHTML = htmlRiwayatDokumen(
+            await muatRiwayatDokumen("dokumen_kendaraan", x.id, 10)) || `<p class="petunjuk">Belum ada log.</p>`;
         });
-        await catat("berkas_diserahkan_biro", {
-          koleksi: "dokumen_kendaraan", docId: t.id,
-          ringkas: `${t.spkNo} · diserahkan ke ${biro.nama} (massal)`,
-        });
-        ok++;
-      } catch (err) {
-        kabar(`Gagal ${t.spkNo}: ${err.message}`, "rem");
-      }
+        if (idBast.size) isiBastRinci(el.querySelector("#rc-bast"), [...idBast]);
+      },
+    });
+    async function isiBastRinci(target, ids) {
+      const data = (await Promise.all(ids.map(async (id) => {
+        try { const s = await getDoc(doc(dbase, "bast", id)); return s.exists() ? { id, ...s.data() } : null; }
+        catch { return null; }
+      }))).filter(Boolean).sort((a, b) => (a.dibuatPada?.seconds || 0) - (b.dibuatPada?.seconds || 0));
+      if (!target.isConnected) return;
+      pasangTabelBast(target, data, () => p.tutup());
     }
-    terpilih.clear();
-    kabar(`${ok} berkas ditandai diserahkan ke ${biro.nama}.`, "netral");
-    await muat();
   }
 
-  async function aksiKonfirmasiMassal() {
-    const daftar = dataTerpilih().filter((x) =>
-      x.dok.berkasStatus === "diserahkan" && x.dok.biroJasaId === sesi.biroJasaId);
-    if (!daftar.length) return;
-    const lanjut = await konfirmasi({
-      judul: "Konfirmasi Terima Berkas (Massal)",
-      pesan: `Anda mengonfirmasi telah menerima berkas (KTP + Faktur) untuk
-        <b>${daftar.length} SPK</b> dari ${aman(SHOWROOM.nama)}:<br>
-        ${daftar.map((x) => aman(x.t.spkNo)).join(", ")}`,
-      oke: "Ya, Sudah Terima",
-    });
-    if (!lanjut || !(await mintaPassword())) return;
-    const berhasil = [];
-    for (const x of daftar) {
-      try {
-        await updateDoc(doc(dbase, "dokumen_kendaraan", x.t.id), {
-          berkasStatus: "dikonfirmasi",
-          berkasDikonfirmasiPada: serverTimestamp(),
-          berkasDikonfirmasiOleh: sesi.uid, berkasDikonfirmasiOlehNama: sesi.nama,
-        });
-        await catat("berkas_dikonfirmasi_biro", {
-          koleksi: "dokumen_kendaraan", docId: x.t.id,
-          ringkas: `${x.t.spkNo} · dikonfirmasi diterima (massal)`,
-        });
-        berhasil.push({ t: x.t, dok: { ...x.dok, berkasStatus: "dikonfirmasi",
-          berkasDikonfirmasiPada: new Date() } });
-      } catch (err) {
-        kabar(`Gagal ${x.t.spkNo}: ${err.message}`, "rem");
-      }
-    }
-    terpilih.clear();
-    if (berhasil.length) {
-      kabar(`${berhasil.length} berkas dikonfirmasi. Mencetak BAST gabungan…`, "netral");
-      await cetakBastBerkasBanyak(berhasil);
-    }
-    await muat();
+  // ── Daftar BAST (rincian & arsip) ─────────────────────────────
+  function pasangTabelBast(target, data, sebelumBatal) {
+    target.innerHTML = data.length ? `<ul class="bast-daftar">${data.map((b, i) => `<li>
+      <div><b class="mono">${aman(b.noBast)}</b><span>${aman(ARAH[b.arah]?.label || "")} · ${tanggal(b.dibuatPada)}</span>
+        <small>${aman(b.pihak2Nama || "")} · ${b.item.length === 1 ? aman(b.item[0].pembeliNama) : `${b.item.length} SPK`} ·
+          ${aman([...new Set(b.item.flatMap((x) => x.dokumen))].map(namaDokumen).join(", "))}</small></div>
+      <span class="tanda tanda--${STATUS_BAST[b.status]?.warna || "batal"}">${STATUS_BAST[b.status]?.label || ""}</span>
+      <button type="button" class="tombol tombol--kecil" data-lihat="${i}">Lihat</button>
+      ${b.status === "selesai" && sesi.peran === "owner"
+        ? `<button type="button" class="tombol tombol--kecil tombol--polos" data-batal="${i}">Batalkan</button>` : ""}
+    </li>`).join("")}</ul>` : `<p class="petunjuk">Tidak ada BAST yang cocok.</p>`;
+    target.querySelectorAll("[data-lihat]").forEach((b) =>
+      b.addEventListener("click", () => tampilBast(data[b.dataset.lihat])));
+    target.querySelectorAll("[data-batal]").forEach((b) => b.addEventListener("click", () => {
+      sebelumBatal();
+      aksiBatalBast(data[b.dataset.batal]);
+    }));
   }
 
-  wadah.querySelectorAll("[data-filter]").forEach((b) => {
-    b.addEventListener("click", () => {
-      filterAktif = b.dataset.filter;
-      wadah.querySelectorAll("[data-filter]").forEach((x) =>
-        x.classList.toggle("aktif", x === b));
-      gambarUlang();
+  async function panelArsip() {
+    const p = bukaPanel({
+      judul: "Arsip BAST", sub: "300 BAST terakhir",
+      isi: `<input class="isian" id="ar-cari" type="search" placeholder="Cari No. BAST, nama, atau No. SPK" aria-label="Cari BAST">
+        ${biroSaya ? "" : `<select class="isian" id="ar-arah" aria-label="Arah serah terima"><option value="">Semua arah</option>
+          ${Object.entries(ARAH).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join("")}</select>`}
+        <div id="ar-daftar"><p class="petunjuk">Memuat…</p></div>`,
     });
-  });
-  cariEl.addEventListener("input", () => gambarUlang());
-
-  // ── Aksi: Serahkan ke Biro Jasa ─────────────────────────────
-  // Pilih Biro Jasa lewat dropdown beneran (bukan ketik nama) —
-  // form kecil disisipkan langsung di kartunya, mirip pola "Buat
-  // Akses Login" di halaman Master Biro Jasa.
-  function aksiSerahkan(t, dok, wadahAksi) {
-    const daftarBiro = biroAktif();
-    if (!daftarBiro.length) {
-      kabar("Belum ada Biro Jasa aktif di Master Biro Jasa.", "rem");
+    const target = p.el.querySelector("#ar-daftar");
+    let data = [];
+    try {
+      const snap = await getDocs(biroSaya
+        ? query(collection(dbase, "bast"), where("biroJasaId", "==", sesi.biroJasaId))
+        : query(collection(dbase, "bast"), orderBy("dibuatPada", "desc"), limit(300)));
+      data = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+        .sort((a, b) => (b.dibuatPada?.seconds || 0) - (a.dibuatPada?.seconds || 0)).slice(0, 300);
+    } catch (err) {
+      target.innerHTML = `<p class="petunjuk">Gagal memuat: ${aman(err.message)}</p>`;
       return;
     }
-    const wadahForm = document.createElement("div");
-    wadahAksi.insertAdjacentElement("afterend", wadahForm);
-    wadahForm.innerHTML = `<form id="form-serahkan-${t.id}" class="form" style="margin-top:8px">
-      <p class="petunjuk">Serahkan berkas (KTP + Faktur) SPK <b>${aman(t.spkNo)}</b>
-        — ${aman(t.pembeli?.nama || "-")} ke Biro Jasa mana?</p>
-      <label class="label label--gelap" for="sb-biro-${t.id}">Biro Jasa</label>
-      <select class="isian isian--terang" id="sb-biro-${t.id}">
-        <option value="">— pilih —</option>
-        ${daftarBiro.map((b) => `<option value="${b.id}">${aman(b.nama)}</option>`).join("")}
-      </select>
-      <div class="aksi">
-        <button class="tombol tombol--kecil tombol--isi" type="submit">Lanjut</button>
-        <button class="tombol tombol--sunyi tombol--gelap" type="button"
-                id="batal-serahkan-${t.id}">Batal</button>
-      </div>
-    </form>`;
-    wadahForm.querySelector(`#batal-serahkan-${t.id}`)
-      .addEventListener("click", () => wadahForm.remove());
-    wadahForm.querySelector(`#form-serahkan-${t.id}`).addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const idBiro = wadahForm.querySelector(`#sb-biro-${t.id}`).value;
-      if (!idBiro) { kabar("Pilih Biro Jasa dulu.", "rem"); return; }
-      const biro = daftarBiro.find((b) => b.id === idBiro);
-
-      const lanjut = await konfirmasi({
-        judul: "Konfirmasi Serah Berkas",
-        pesan: `Menyerahkan berkas (KTP + Faktur) SPK ${t.spkNo} — ` +
-               `${t.pembeli?.nama || "-"} ke Biro Jasa ${biro.nama}. Yakin?`,
-        oke: "Ya, Serahkan",
-      });
-      if (!lanjut) return;
-      const password = await tanya({
-        judul: "Konfirmasi Password", pesan: "Masukkan password Anda.",
-        petunjuk: "Password", tipeIsian: "password",
-      });
-      if (password === null) return;
-      try {
-        await konfirmasiPassword(password);
-        await setDoc(doc(dbase, "dokumen_kendaraan", t.id), {
-          ...dataDefault(t),
-          biroJasaId: biro.id, biroJasaNama: biro.nama,
-          berkasStatus: "diserahkan",
-          berkasDiserahkanPada: serverTimestamp(),
-          berkasDiserahkanOleh: sesi.uid, berkasDiserahkanOlehNama: sesi.nama,
-        }, { merge: true });
-        // biroJasaId JUGA disimpan langsung di dokumen transaksi-nya
-        // (didobel, bukan cuma di dokumen_kendaraan) — supaya query
-        // daftar SPK Biro Jasa bisa pakai where() yang valid, lihat
-        // catatan di firestore.rules.
-        await updateDoc(doc(dbase, "transaksi", t.id), {
-          biroJasaId: biro.id, biroJasaNama: biro.nama,
-        });
-        await catat("berkas_diserahkan_biro", {
-          koleksi: "dokumen_kendaraan", docId: t.id,
-          ringkas: `${t.spkNo} · diserahkan ke ${biro.nama}`,
-        });
-        kabar("Berkas ditandai diserahkan. Menunggu konfirmasi Biro Jasa.", "netral");
-        await muat();
-      } catch (err) {
-        kabar("Gagal: " + (["auth/wrong-password", "auth/invalid-credential"].includes(err.code)
-          ? "Password salah." : err.message), "rem");
-      }
-    });
+    const cari = p.el.querySelector("#ar-cari"), arah = p.el.querySelector("#ar-arah");
+    const tampil = () => {
+      const kata = cari.value.trim().toLowerCase();
+      pasangTabelBast(target, data.filter((b) => (!arah?.value || b.arah === arah.value) && (!kata ||
+        [b.noBast, b.pihak1Nama, b.pihak2Nama, ...b.item.flatMap((i) => [i.spkNo, i.pembeliNama, i.noPolisi, i.noBpkb])]
+          .some((v) => String(v || "").toLowerCase().includes(kata)))), () => p.tutup());
+    };
+    cari.addEventListener("input", tampil);
+    arah?.addEventListener("change", tampil);
+    tampil();
   }
 
-  // ── Aksi: Batalkan (sebelum dikonfirmasi Biro Jasa) ─────────
-  async function aksiBatalkan(t) {
-    const alasan = await tanya({
-      judul: "Batalkan Serah Berkas",
-      pesan: `SPK ${t.spkNo} akan dikembalikan ke "Belum Diserahkan". ` +
-             `Wajib isi alasan.`,
-      petunjuk: "mis. Salah pilih Biro Jasa",
-    });
-    if (alasan === null) return;
-    if (!alasan.trim()) { kabar("Alasan wajib diisi.", "rem"); return; }
-    const password = await tanya({
-      judul: "Konfirmasi Password", pesan: "Masukkan password Anda.",
-      petunjuk: "Password", tipeIsian: "password",
-    });
-    if (password === null) return;
-    try {
-      await konfirmasiPassword(password);
-      await updateDoc(doc(dbase, "dokumen_kendaraan", t.id), {
-        berkasStatus: "belum_diserahkan",
-        biroJasaId: null, biroJasaNama: null,
-      });
-      await updateDoc(doc(dbase, "transaksi", t.id), {
-        biroJasaId: null, biroJasaNama: null,
-      });
-      await catat("berkas_batal_serah", {
-        koleksi: "dokumen_kendaraan", docId: t.id,
-        ringkas: `${t.spkNo} · dibatalkan sebelum dikonfirmasi · Alasan: ${alasan.trim()}`,
-      });
-      kabar("Serah berkas dibatalkan.", "netral");
-      await muat();
-    } catch (err) {
-      kabar("Gagal: " + err.message, "rem");
-    }
+  // ── Pemasangan ────────────────────────────────────────────────
+  tahapEl.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-tahap]");
+    if (!b) return;
+    tahap = b.dataset.tahap;
+    tampilMaks = PER_HALAMAN;
+    terpilih.clear();
+    gambar();
+  });
+  cariEl.addEventListener("input", () => { tampilMaks = PER_HALAMAN; gambar(); });
+  saringBiroEl?.addEventListener("change", gambar);
+  wadah.querySelector("#d-arsip").addEventListener("click", panelArsip);
+  daftarEl.addEventListener("change", (e) => {
+    if (!e.target.classList.contains("d-pilih")) return;
+    if (e.target.checked) terpilih.add(e.target.value); else terpilih.delete(e.target.value);
+    e.target.closest(".dok-baris").classList.toggle("dok-baris--pilih", e.target.checked);
+    gambarMassal();
+  });
+  daftarEl.addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    const d = b.dataset;
+    if (d.rinci) panelRinci(ambil(d.rinci));
+    else if (d.aksi) AKSI[tahap][1]([ambil(d.aksi)]);
+    else if (d.progres) panelProgres(ambil(d.progres));
+    else if (d.bastTerima) panelTerima(bast[d.bastTerima]);
+    else if (d.bastLihat) tampilBast(bast[d.bastLihat]);
+    else if (d.bastBatal) aksiBatalBast(bast[d.bastBatal]);
+    else if (d.pilihLeasing !== undefined) {
+      terpilih.clear();
+      saring().filter((x) => tahapDari(x).has("leasing") && (x.dok.leasingId || "") === d.pilihLeasing)
+        .forEach((x) => terpilih.add(x.id));
+      gambar();
+    } else if (b.id === "d-lagi") { tampilMaks += PER_HALAMAN; gambar(); }
+  });
+
+  try {
+    await muat();
+  } catch (err) {
+    daftarEl.innerHTML = `<div class="hampa"><p><b>Data dokumen gagal dimuat.</b></p><p>${aman(err.message)}</p>
+      ${err.code === "permission-denied" ? `<p>Kemungkinan firestore.rules versi 4.0.0 belum di-Publish di Firebase Console.</p>` : ""}</div>`;
   }
-
-  // ── Aksi: Konfirmasi Terima (Biro Jasa) ─────────────────────
-  async function aksiKonfirmasi(t, dok) {
-    const lanjut = await konfirmasi({
-      judul: "Konfirmasi Terima Berkas",
-      pesan: `Anda mengonfirmasi telah menerima berkas (KTP + Faktur) ` +
-             `untuk SPK ${t.spkNo} — ${t.pembeli?.nama || "-"} dari ${aman(SHOWROOM.nama)}.`,
-      oke: "Ya, Sudah Terima",
-    });
-    if (!lanjut) return;
-    const password = await tanya({
-      judul: "Konfirmasi Password", pesan: "Masukkan password Anda.",
-      petunjuk: "Password", tipeIsian: "password",
-    });
-    if (password === null) return;
-    try {
-      await konfirmasiPassword(password);
-      await updateDoc(doc(dbase, "dokumen_kendaraan", t.id), {
-        berkasStatus: "dikonfirmasi",
-        berkasDikonfirmasiPada: serverTimestamp(),
-        berkasDikonfirmasiOleh: sesi.uid, berkasDikonfirmasiOlehNama: sesi.nama,
-      });
-      await catat("berkas_dikonfirmasi_biro", {
-        koleksi: "dokumen_kendaraan", docId: t.id, ringkas: `${t.spkNo} · dikonfirmasi diterima`,
-      });
-      kabar("Konfirmasi tersimpan. Mencetak BAST…", "netral");
-      const dokTerbaru = { ...dok, berkasStatus: "dikonfirmasi",
-        berkasDikonfirmasiPada: new Date() };
-      await cetakBastBerkas(t, dokTerbaru);
-      await muat();
-    } catch (err) {
-      kabar("Gagal: " + err.message, "rem");
-    }
-  }
-
-  // ── Aksi: Tarik Kembali (sesudah dikonfirmasi) ──────────────
-  async function aksiTarikKembali(t, dok) {
-    const alasan = await tanya({
-      judul: "⚠️ Tarik Kembali Berkas",
-      pesan: `Berkas SPK ${t.spkNo} sudah DIKONFIRMASI DITERIMA oleh ` +
-             `${dok.biroJasaNama}. "Tarik Kembali" cuma mencatat status di ` +
-             `sistem — pastikan berkas FISIKNYA memang benar-benar sudah ` +
-             `diambil kembali dari Biro Jasa. Wajib isi alasan.`,
-      petunjuk: "mis. Batal urus dokumen, dialihkan ke Biro Jasa lain",
-    });
-    if (alasan === null) return;
-    if (!alasan.trim()) { kabar("Alasan wajib diisi.", "rem"); return; }
-    const password = await tanya({
-      judul: "Konfirmasi Password", pesan: "Masukkan password Anda.",
-      petunjuk: "Password", tipeIsian: "password",
-    });
-    if (password === null) return;
-    try {
-      await konfirmasiPassword(password);
-      await updateDoc(doc(dbase, "dokumen_kendaraan", t.id), {
-        berkasStatus: "ditarik_kembali",
-        berkasDitarikPada: serverTimestamp(),
-        berkasDitarikOleh: sesi.uid, berkasDitarikOlehNama: sesi.nama,
-        berkasDitarikAlasan: alasan.trim(),
-      });
-      await catat("berkas_ditarik_kembali", {
-        koleksi: "dokumen_kendaraan", docId: t.id,
-        ringkas: `${t.spkNo} · ditarik dari ${dok.biroJasaNama} · Alasan: ${alasan.trim()}`,
-      });
-      kabar("Berkas ditandai ditarik kembali.", "netral");
-      await muat();
-    } catch (err) {
-      kabar("Gagal: " + err.message, "rem");
-    }
-  }
-
-  // ── Aksi: Mulai Proses [Dokumen] (ringan, Biro Jasa sendiri) ──
-  async function aksiMulaiProses(t, dok, jenis) {
-    try {
-      await updateDoc(doc(dbase, "dokumen_kendaraan", t.id), {
-        [`${jenis}Status`]: "diproses",
-      });
-      await catat("dokumen_mulai_diproses", {
-        koleksi: "dokumen_kendaraan", docId: t.id,
-        ringkas: `${t.spkNo} · ${LABEL_JENIS(jenis)} mulai diproses`,
-      });
-      kabar(`${LABEL_JENIS(jenis)} ditandai sedang diproses.`, "netral");
-      await muat();
-    } catch (err) {
-      kabar("Gagal: " + err.message, "rem");
-    }
-  }
-
-  // ── Aksi: Tandai Selesai [Dokumen] — STNK wajib isi No. Polisi ─
-  async function aksiTandaiSelesai(t, dok, jenis) {
-    let noPolisiBaru = dok.noPolisi || null;
-    if (jenis === "stnk" && !dok.noPolisi) {
-      const isian = await tanya({
-        judul: "Nomor Polisi",
-        pesan: `STNK untuk SPK ${t.spkNo} selesai — masukkan Nomor Polisi ` +
-               `yang terbit. Wajib diisi.`,
-        petunjuk: "mis. BL 1234 AB",
-      });
-      if (isian === null) return;
-      if (!isian.trim()) { kabar("Nomor Polisi wajib diisi.", "rem"); return; }
-      noPolisiBaru = isian.trim().toUpperCase();
-    }
-    try {
-      const perubahan = { [`${jenis}Status`]: "selesai" };
-      if (noPolisiBaru) perubahan.noPolisi = noPolisiBaru;
-      await updateDoc(doc(dbase, "dokumen_kendaraan", t.id), perubahan);
-      await catat("dokumen_ditandai_selesai", {
-        koleksi: "dokumen_kendaraan", docId: t.id,
-        ringkas: `${t.spkNo} · ${LABEL_JENIS(jenis)} selesai` +
-                 (noPolisiBaru ? ` · No. Polisi: ${noPolisiBaru}` : ""),
-      });
-      kabar(`${LABEL_JENIS(jenis)} ditandai selesai.`, "netral");
-      await muat();
-    } catch (err) {
-      kabar("Gagal: " + err.message, "rem");
-    }
-  }
-
-  // ── Aksi: Serahkan Dokumen ke Admin (checklist, bisa gabung) ──
-  function aksiSerahkanDokumen(t, dok, wadahAksiDok) {
-    const bisaDipilih = JENIS_DOKUMEN.filter(([k]) => dok[`${k}Status`] === "selesai");
-    const wadahForm = document.createElement("div");
-    wadahAksiDok.insertAdjacentElement("afterend", wadahForm);
-    wadahForm.innerHTML = `<form id="form-serahkan-dok-${t.id}" class="form" style="margin-top:8px">
-      <p class="petunjuk">Pilih dokumen yang mau diserahkan ke Admin SEKARANG
-        (boleh satu, boleh sekaligus semua yang sudah Selesai):</p>
-      ${bisaDipilih.map(([k, label]) => `<label class="cek-baris">
-        <input type="checkbox" name="jd-${t.id}" value="${k}" checked> ${label}
-      </label>`).join("")}
-      <div class="aksi">
-        <button class="tombol tombol--kecil tombol--isi" type="submit">Lanjut</button>
-        <button class="tombol tombol--sunyi tombol--gelap" type="button"
-                id="batal-serahkan-dok-${t.id}">Batal</button>
-      </div>
-    </form>`;
-    wadahForm.querySelector(`#batal-serahkan-dok-${t.id}`)
-      .addEventListener("click", () => wadahForm.remove());
-    wadahForm.querySelector(`#form-serahkan-dok-${t.id}`).addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const dipilih = [...wadahForm.querySelectorAll(`input[name="jd-${t.id}"]:checked`)]
-        .map((el) => el.value);
-      if (!dipilih.length) { kabar("Pilih minimal satu dokumen.", "rem"); return; }
-      const password = await tanya({
-        judul: "Konfirmasi Password", pesan: "Masukkan password Anda.",
-        petunjuk: "Password", tipeIsian: "password",
-      });
-      if (password === null) return;
-      try {
-        await konfirmasiPassword(password);
-        const perubahan = {};
-        dipilih.forEach((k) => {
-          perubahan[`${k}Status`] = "diserahkan";
-          perubahan[`${k}DiserahkanPada`] = serverTimestamp();
-          perubahan[`${k}DiserahkanOleh`] = sesi.uid;
-          perubahan[`${k}DiserahkanOlehNama`] = sesi.nama;
-        });
-        await updateDoc(doc(dbase, "dokumen_kendaraan", t.id), perubahan);
-        await catat("dokumen_diserahkan_admin", {
-          koleksi: "dokumen_kendaraan", docId: t.id,
-          ringkas: `${t.spkNo} · ${dipilih.map(LABEL_JENIS).join(", ")} diserahkan ke Admin`,
-        });
-        wadahForm.remove();
-        kabar("Dokumen ditandai diserahkan. Menunggu konfirmasi Admin.", "netral");
-        await muat();
-      } catch (err) {
-        kabar("Gagal: " + (["auth/wrong-password", "auth/invalid-credential"].includes(err.code)
-          ? "Password salah." : err.message), "rem");
-      }
-    });
-  }
-
-  // ── Aksi: Konfirmasi Terima Dokumen (Admin, checklist) ───────
-  function aksiKonfirmasiDokumen(t, dok, wadahAksiDok) {
-    const bisaDipilih = JENIS_DOKUMEN.filter(([k]) => dok[`${k}Status`] === "diserahkan");
-    const wadahForm = document.createElement("div");
-    wadahAksiDok.insertAdjacentElement("afterend", wadahForm);
-    wadahForm.innerHTML = `<form id="form-konfirmasi-dok-${t.id}" class="form" style="margin-top:8px">
-      <p class="petunjuk">Pilih dokumen yang sudah benar-benar diterima FISIKNYA:</p>
-      ${bisaDipilih.map(([k, label]) => `<label class="cek-baris">
-        <input type="checkbox" name="kd-${t.id}" value="${k}" checked> ${label}
-      </label>`).join("")}
-      <div class="aksi">
-        <button class="tombol tombol--kecil tombol--isi" type="submit">Lanjut</button>
-        <button class="tombol tombol--sunyi tombol--gelap" type="button"
-                id="batal-konfirmasi-dok-${t.id}">Batal</button>
-      </div>
-    </form>`;
-    wadahForm.querySelector(`#batal-konfirmasi-dok-${t.id}`)
-      .addEventListener("click", () => wadahForm.remove());
-    wadahForm.querySelector(`#form-konfirmasi-dok-${t.id}`).addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const dipilih = [...wadahForm.querySelectorAll(`input[name="kd-${t.id}"]:checked`)]
-        .map((el) => el.value);
-      if (!dipilih.length) { kabar("Pilih minimal satu dokumen.", "rem"); return; }
-      const password = await tanya({
-        judul: "Konfirmasi Password", pesan: "Masukkan password Anda.",
-        petunjuk: "Password", tipeIsian: "password",
-      });
-      if (password === null) return;
-      try {
-        await konfirmasiPassword(password);
-        const perubahan = {};
-        const dokTerbaru = { ...dok };
-        dipilih.forEach((k) => {
-          perubahan[`${k}Status`] = "dikonfirmasi";
-          perubahan[`${k}DikonfirmasiPada`] = serverTimestamp();
-          perubahan[`${k}DikonfirmasiOleh`] = sesi.uid;
-          perubahan[`${k}DikonfirmasiOlehNama`] = sesi.nama;
-          dokTerbaru[`${k}Status`] = "dikonfirmasi";
-          dokTerbaru[`${k}DikonfirmasiPada`] = new Date();
-        });
-        await updateDoc(doc(dbase, "dokumen_kendaraan", t.id), perubahan);
-        await catat("dokumen_dikonfirmasi_admin", {
-          koleksi: "dokumen_kendaraan", docId: t.id,
-          ringkas: `${t.spkNo} · ${dipilih.map(LABEL_JENIS).join(", ")} dikonfirmasi diterima`,
-        });
-        wadahForm.remove();
-        kabar("Konfirmasi tersimpan. Mencetak BAST…", "netral");
-        await cetakBastDokumenJadi(t, dokTerbaru, dipilih);
-        await muat();
-      } catch (err) {
-        kabar("Gagal: " + err.message, "rem");
-      }
-    });
-  }
-
-  // ── Aksi: Urungkan status (ringan, tanpa password) ───────────
-  // Dipakai buat mundur SATU langkah selama masih murni progres
-  // internal Biro Jasa sendiri (belum pernah diserahkan ke Admin) —
-  // supaya salah pencet "Mulai Proses"/"Tandai Selesai" bisa
-  // dibetulkan tanpa ribet. Kalau STNK diurungkan dari "Selesai",
-  // No. Polisi ikut dikosongkan lagi (kalau ternyata salah catat,
-  // nanti diminta isi ulang pas "Tandai Selesai" lagi).
-  async function aksiUrungkanStatus(t, jenis, statusBaru) {
-    try {
-      const perubahan = { [`${jenis}Status`]: statusBaru };
-      if (jenis === "stnk" && statusBaru === "diproses") perubahan.noPolisi = null;
-      await updateDoc(doc(dbase, "dokumen_kendaraan", t.id), perubahan);
-      await catat("dokumen_status_diurungkan", {
-        koleksi: "dokumen_kendaraan", docId: t.id,
-        ringkas: `${t.spkNo} · ${LABEL_JENIS(jenis)} diurungkan ke "${LABEL_DOKUMEN[statusBaru]}"`,
-      });
-      kabar(`${LABEL_JENIS(jenis)} diurungkan.`, "netral");
-      await muat();
-    } catch (err) {
-      kabar("Gagal: " + err.message, "rem");
-    }
-  }
-
-  // ── Aksi: Batalkan Serah Dokumen (Biro Jasa, sebelum Admin
-  // konfirmasi) — sepadan dengan "Batalkan" di tingkat Berkas.
-  async function aksiBatalSerahDokumen(t, jenis) {
-    const alasan = await tanya({
-      judul: `Batalkan Serah ${LABEL_JENIS(jenis)}`,
-      pesan: `${LABEL_JENIS(jenis)} untuk SPK ${t.spkNo} akan dikembalikan ` +
-             `ke status "Selesai" (belum diserahkan). Wajib isi alasan.`,
-      petunjuk: "mis. Salah pencet, belum siap diserahkan",
-    });
-    if (alasan === null) return;
-    if (!alasan.trim()) { kabar("Alasan wajib diisi.", "rem"); return; }
-    const password = await tanya({
-      judul: "Konfirmasi Password", pesan: "Masukkan password Anda.",
-      petunjuk: "Password", tipeIsian: "password",
-    });
-    if (password === null) return;
-    try {
-      await konfirmasiPassword(password);
-      await updateDoc(doc(dbase, "dokumen_kendaraan", t.id), {
-        [`${jenis}Status`]: "selesai",
-        [`${jenis}DiserahkanPada`]: null,
-        [`${jenis}DiserahkanOleh`]: null,
-        [`${jenis}DiserahkanOlehNama`]: null,
-      });
-      await catat("dokumen_batal_serah", {
-        koleksi: "dokumen_kendaraan", docId: t.id,
-        ringkas: `${t.spkNo} · ${LABEL_JENIS(jenis)} dibatalkan sebelum dikonfirmasi · Alasan: ${alasan.trim()}`,
-      });
-      kabar(`Serah ${LABEL_JENIS(jenis)} dibatalkan.`, "netral");
-      await muat();
-    } catch (err) {
-      kabar("Gagal: " + (["auth/wrong-password", "auth/invalid-credential"].includes(err.code)
-        ? "Password salah." : err.message), "rem");
-    }
-  }
-
-  // ── Aksi: Tarik Kembali Dokumen (Admin, sesudah dikonfirmasi) ─
-  // Sepadan dengan "Tarik Kembali" di tingkat Berkas — cuma
-  // mengoreksi CATATAN sistem, pastikan dokumen FISIKNYA memang
-  // sudah benar-benar ditarik lagi dari Admin sebelum klik ini.
-  async function aksiTarikKembaliDokumen(t, dok, jenis) {
-    const alasan = await tanya({
-      judul: `⚠️ Tarik Kembali ${LABEL_JENIS(jenis)}`,
-      pesan: `${LABEL_JENIS(jenis)} untuk SPK ${t.spkNo} sudah DIKONFIRMASI ` +
-             `DITERIMA. "Tarik Kembali" cuma mencatat status di sistem — ` +
-             `pastikan dokumen FISIKNYA memang sudah benar-benar ditarik ` +
-             `lagi. Wajib isi alasan.`,
-      petunjuk: "mis. Ada kesalahan cetak, dikembalikan ke Biro Jasa",
-    });
-    if (alasan === null) return;
-    if (!alasan.trim()) { kabar("Alasan wajib diisi.", "rem"); return; }
-    const password = await tanya({
-      judul: "Konfirmasi Password", pesan: "Masukkan password Anda.",
-      petunjuk: "Password", tipeIsian: "password",
-    });
-    if (password === null) return;
-    try {
-      await konfirmasiPassword(password);
-      await updateDoc(doc(dbase, "dokumen_kendaraan", t.id), {
-        [`${jenis}Status`]: "diserahkan",
-        [`${jenis}DikonfirmasiPada`]: null,
-        [`${jenis}DikonfirmasiOleh`]: null,
-        [`${jenis}DikonfirmasiOlehNama`]: null,
-      });
-      await catat("dokumen_ditarik_kembali", {
-        koleksi: "dokumen_kendaraan", docId: t.id,
-        ringkas: `${t.spkNo} · ${LABEL_JENIS(jenis)} ditarik kembali · Alasan: ${alasan.trim()}`,
-      });
-      kabar(`${LABEL_JENIS(jenis)} ditandai ditarik kembali.`, "netral");
-      await muat();
-    } catch (err) {
-      kabar("Gagal: " + err.message, "rem");
-    }
-  }
-
-  await muat();
-}
-
-function LABEL_JENIS(jenis) {
-  return { stnk: "STNK", bpkb: "BPKB", plat: "Plat Nomor" }[jenis] || jenis;
 }

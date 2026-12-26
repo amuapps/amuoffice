@@ -1,27 +1,23 @@
 // app.js — merakit semuanya: layar masuk, panel atas, navigasi
 // bawah yang berubah sesuai peran, dan halaman kosong tiap menu.
 //
-// TAHAP REBUILD (mulai dari Master): hanya Tipe Motor (#/kelola,
-// #/katalog) dan Stok/Unit (#/stok) yang punya halaman sungguhan.
-// Modul lain sengaja BELUM diimpor — menunya tetap tampil (dari
-// roles.js, tidak diubah) tapi jatuh ke halamanSegera secara
-// otomatis. Begitu modul itu mau dibangun lagi, tinggal impor
-// fungsinya dan tambahkan satu baris di peta `khusus` di bawah.
+// Menambah halaman: daftarkan menunya di roles.js, lalu tambahkan satu
+// baris di peta `khusus` di bawah.
 
-import { SHOWROOM, VERSI, MODE_UJI, MEREK } from "./config.js?v=3.16.1";
+import { SHOWROOM, VERSI, MODE_UJI, MEREK } from "./config.js?v=4.0.0";
 import { masuk, keluar, pantauSesi, bolehAkses, pesanTolak, sesi,
-  ubahPasswordSendiri, mintaResetPassword, ubahEmailSendiri } from "./auth.js?v=3.16.1";
-import { PERAN, batasDiskon, semuaMenu, menuBerlabel, boleh } from "./roles.js?v=3.16.1";
-import { saatKoneksiBerubah, catat, dbase, doc, getDoc } from "./db.js?v=3.16.1";
+  ubahPasswordSendiri, mintaResetPassword, ubahEmailSendiri } from "./auth.js?v=4.0.0";
+import { PERAN, batasDiskon, semuaMenu, menuBerlabel, boleh } from "./roles.js?v=4.0.0";
+import { saatKoneksiBerubah, catat, dbase, doc, getDoc } from "./db.js?v=4.0.0";
 import { daftar, mulaiRouter, pergiKe, saatDitolak, bersihkanRute }
-  from "./router.js?v=3.16.1";
-import { kabar, rupiah, aman, kunciHari, namaTampilan } from "./ui.js?v=3.16.1";
-import { konfirmasi, tanya } from "./dialog.js?v=3.16.1";
-import { muatLabelKustom } from "./label.js?v=3.16.1";
-import { muatAksesKustom } from "./akses.js?v=3.16.1";
-import { muatBatasDiskon } from "./roles.js?v=3.16.1";
-import { halamanInbox, pasangLencana } from "./notifikasi.js?v=3.16.1";
-import { halamanSegera } from "./segera.js?v=3.16.1";
+  from "./router.js?v=4.0.0";
+import { kabar, rupiah, aman, kunciHari, namaTampilan } from "./ui.js?v=4.0.0";
+import { konfirmasi, tanya } from "./dialog.js?v=4.0.0";
+import { muatLabelKustom } from "./label.js?v=4.0.0";
+import { muatAksesKustom } from "./akses.js?v=4.0.0";
+import { muatBatasDiskon } from "./roles.js?v=4.0.0";
+import { halamanInbox, pasangLencana } from "./notifikasi.js?v=4.0.0";
+import { halamanSegera } from "./segera.js?v=4.0.0";
 
 // ── Muat-nanti (lazy) untuk halaman-halaman besar ────────────────
 // Sebelumnya SEMUA modul halaman (spk.js, laporan.js, stok.js, dst
@@ -33,7 +29,7 @@ import { halamanSegera } from "./segera.js?v=3.16.1";
 // tetap cepat) — aplikasi jadi jauh lebih ringan waktu pertama kali
 // dibuka/masuk.
 async function muatHalaman(modul, nama) {
-  const m = await import(`./${modul}.js?v=3.16.1`);
+  const m = await import(`./${modul}.js?v=4.0.0`);
   return m[nama];
 }
 
@@ -134,6 +130,7 @@ function gambarPanel(profil) {
   el("lampu-peran").className = `lampu lampu--${p.warna}`;
   el("label-peran").textContent = p.label;
   el("nama-pengguna").textContent = namaTampilan(profil.peran, profil.nama);
+  el("inisial-akun").textContent = (profil.nama || p.label).trim().charAt(0).toUpperCase();
   el("penanda-uji").hidden = !MODE_UJI;
 
   // Cuma ditampilkan buat peran yang memang berurusan dengan SPK
@@ -146,10 +143,51 @@ function gambarPanel(profil) {
   const tampilkanBatas = batas !== null && boleh(profil.peran, "spk.buat");
   batasEl.hidden = !tampilkanBatas;
   batasEl.textContent = `Batas diskon ${rupiah(batas || 0)}`;
-  el("panel-baca").hidden = batas === null && !MODE_UJI;
+  // Batas diskon sudah tertulis di form SPK, jadi baris ini hanya
+  // tampil saat masa uji.
+  el("panel-baca").hidden = !MODE_UJI;
 }
 
-// ── Navigasi bawah ────────────────────────────────────────────
+// ── Navigasi ──────────────────────────────────────────────────
+// Ikon garis per kode menu (24x24). Menu tanpa ikon memakai titik.
+const IKON = {
+  "BRD-01": "M4 11l8-7 8 7v9h-5v-6H9v6H4z",
+  "DSH-01": "M4 20V10m6 10V4m6 16v-8m4 8H3",
+  "IBX-01": "M4 13l2-8h12l2 8v6H4zm0 0h5a3 3 0 0 0 6 0h5",
+  "IBX-02": "M5 4h14v16H5zM8 9h8M8 13h5",
+  "SLS-01": "M6 3h9l4 4v14H6zM12 10v7m-3.5-3.5h7",
+  "SLS-02": "M4 5h16M4 10h16M4 15h10M4 20h7",
+  "INV-06": "M3 16a3 3 0 1 0 6 0 3 3 0 0 0-6 0m12 0a3 3 0 1 0 6 0 3 3 0 0 0-6 0M9 16h6l2-6h-4l-2 3H6m9-8h3l1 5",
+  "INV-07": "M4 8h14l-4-4m6 12H6l4 4",
+  "DOK-01": "M4 6h7l2 2h7v11H4zM8.5 13.5l2.5 2.5 4.5-4.5",
+  "DOK-02": "M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6",
+  "SYS-02": "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8m-6 9c0-4 3-6 6-6s6 2 6 6m1-9a3 3 0 1 0-1-5.8M18 14c2 .6 3 2.500 3 5",
+  "SYS-11": "M5 12l5 5L20 7",
+};
+const ikon = (kode) => `<svg class="nav-ikon" viewBox="0 0 24 24" aria-hidden="true"><path d="${
+  IKON[kode] || "M12 11.500a.5.5 0 1 0 0 1 .5.5 0 0 0 0-1"}"/></svg>`;
+
+// Empat menu yang paling sering dipakai tiap peran, di bawah layar HP.
+const MENU_BAWAH = {
+  owner: ["BRD-01", "SLS-02", "DOK-01", "SYS-11"],
+  admin: ["BRD-01", "SLS-01", "DOK-01", "SLS-02"],
+  sales: ["SLS-01", "SLS-02", "INV-06", "SYS-02"],
+  biro_jasa: ["DOK-01", "IBX-01"],
+  kasir: ["IBX-01"],
+};
+const LABEL_BAWAH = { "BRD-01": "Beranda", "SLS-01": "SPK baru", "SLS-02": "Riwayat", "DOK-01": "Dokumen",
+  "SYS-11": "Setujui", "INV-06": "Unit", "SYS-02": "Konsumen", "IBX-01": "Inbox" };
+
+function gambarNavBawah(profil) {
+  const semua = semuaMenu(profil.peran);
+  const butir = (MENU_BAWAH[profil.peran] || []).map((k) => semua.find((m) => m.kode === k)).filter(Boolean);
+  el("nav-bawah").innerHTML = butir.map((m) => `<a href="${m.rute}" data-rute="${m.rute}">
+      ${ikon(m.kode)}<span>${LABEL_BAWAH[m.kode] || aman(m.label)}</span></a>`).join("") +
+    `<button type="button" id="buka-sisi-bawah"><svg class="nav-ikon" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4 7h16M4 12h16M4 17h16"/></svg><span>Menu</span></button>`;
+  el("buka-sisi-bawah").addEventListener("click", () => el("buka-sisi").click());
+}
+
 function tutupSisi() {
   el("sisi").classList.remove("sisi--buka");
   el("tirai").hidden = true;
@@ -163,10 +201,10 @@ function gambarNavigasi(profil) {
   // modulnya bertambah banyak.
   const rute = location.hash || p.beranda;
   el("nav").innerHTML = menu
-    .map((g, i) => {
+    .map((g) => {
       const isiGrup = g.butir.some((m) => m.rute === rute);
-      const buka = isiGrup || (i === 0 && !menu.some((x) =>
-        x.butir.some((m) => m.rute === rute)));
+      // Kelompok kerja harian selalu terbuka; Master Data & Sistem dilipat.
+      const buka = isiGrup || !["MASTER DATA", "SISTEM"].includes(g.grup.toUpperCase());
       return `<div class="nav-grup-wadah ${buka ? "" : "nav-grup--tutup"}">
         <button class="nav-grup" type="button">
           <span class="nav-grup-nama">${aman(g.grup)}</span>
@@ -176,7 +214,7 @@ function gambarNavigasi(profil) {
           ${g.butir.map((m) =>
             `<a class="nav-butir" data-rute="${m.rute}" href="${m.rute}"
                 data-grup="${aman(g.grup)}" data-nama="${aman(m.label)}">
-              <span class="nav-lampu"></span>
+              ${ikon(m.kode)}
               <span class="nav-label">${aman(m.label)}</span>
             </a>`).join("")}
         </div>
@@ -283,6 +321,7 @@ function daftarkanHalaman(profil) {
     "#/dashboard": async (w) => (await muatHalaman("dashboard", "halamanDashboard"))(w),
     "#/tentang": async (w) => (await muatHalaman("tentang", "halamanTentang"))(w),
     "#/dokumen": async (w) => (await muatHalaman("dokumen", "halamanDokumen"))(w),
+    "#/beranda": async (w) => (await muatHalaman("beranda", "halamanBeranda"))(w),
     "#/faktur": async (w) => (await muatHalaman("faktur", "halamanFaktur"))(w),
     "#/inbox": (w) => halamanInbox(w),
     "#/pengajuan-saya": async (w) => (await muatHalaman("persetujuan", "halamanPengajuanSaya"))(w),
@@ -350,7 +389,9 @@ function cekPublik() {
   const h = location.hash || "";
   if (!h.startsWith("#/cek/")) {
     const p = el("publik");
-    if (p) p.hidden = true;
+    // Baru meninggalkan halaman verifikasi: muat ulang supaya aplikasi
+    // (atau layar masuk) disiapkan dari awal.
+    if (p && !p.hidden) location.reload();
     return false;
   }
   el("layar-masuk").hidden = true;
@@ -460,6 +501,12 @@ el("tombol-keluar").addEventListener("click", async () => {
 });
 
 el("tombol-inbox").addEventListener("click", () => pergiKe("#/inbox"));
+
+// Menu akun menutup sendiri setelah dipilih atau saat klik di luar.
+document.addEventListener("click", (e) => {
+  const m = el("menu-akun");
+  if (m.open && !e.target.closest("summary")) m.open = false;
+});
 
 // Ganti sandi sendiri — dibuka siapa saja yang login, tidak
 // bergantung menu/peran (kayak Inbox). Tiga langkah pakai dialog
@@ -620,6 +667,7 @@ pantauSesi(
     pasangLencana(el("lencana-notif"));
     gambarPanel(profil);
     gambarNavigasi(profil);
+    gambarNavBawah(profil);
     daftarkanHalaman(profil);
     if (!location.hash) location.hash = PERAN[profil.peran].beranda;
     mulaiRouter();

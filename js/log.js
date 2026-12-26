@@ -4,9 +4,9 @@
 // menampilkannya, tidak menulis apa pun ke sana.
 
 import { dbase, collection, getDocs, query, where, orderBy, limit }
-  from "./db.js?v=3.16.1";
-import { bolehAkses } from "./auth.js?v=3.16.1";
-import { aman, tanggalJam } from "./ui.js?v=3.16.1";
+  from "./db.js?v=4.0.0";
+import { bolehAkses } from "./auth.js?v=4.0.0";
+import { aman, tanggalJam, kunciHari, awalBulan } from "./ui.js?v=4.0.0";
 
 // Nama aksi teknis → kalimat yang gampang dibaca. Aksi yang belum
 // ada di sini tetap tampil (pakai nama aslinya) supaya tidak ada
@@ -79,15 +79,30 @@ export const LABEL_AKSI = {
   transfer_unit_dikembalikan: "Mengembalikan unit dari channel",
   tarik_unit_dibuat: "Menarik unit dari channel",
   faktur_diajukan: "Mencetak pengajuan faktur",
+  spk_dihapus_permanen: "Menghapus SPK permanen",
+  entri_pembayaran_dihapus: "Menghapus entri pembayaran",
+  cashback_dibayar: "Menandai cashback sudah dibayar",
+  perubahan_spk_fatal_owner: "Mengubah data keuangan/unit SPK (Owner)",
+  pelanggan_sinkron_ke_spk: "Memperbarui SPK dari data konsumen",
+  migrasi_nomor_kuitansi: "Migrasi nomor kuitansi lama",
+  pengguna_dibuat: "Membuat akun karyawan",
+  pengguna_diubah: "Mengubah data karyawan",
+  pengguna_dinonaktifkan: "Menonaktifkan karyawan",
+  pengguna_diaktifkan: "Mengaktifkan karyawan",
+  reset_sandi_dikirim: "Mengirim tautan reset sandi",
+  bast_terbit: "Menerbitkan BAST",
+  bast_diterima: "Menyetujui penerimaan BAST",
+  bast_dibatalkan: "Membatalkan BAST",
+  dokumen_progres: "Memperbarui progres STNK/Plat/BPKB",
+  dokumen_dikembalikan_biro: "Mengembalikan dokumen ke Biro Jasa",
   transfer_unit_migrasi: "Memulihkan status unit di channel (perbaikan stok)",
 };
 
 function awalBulanIni() {
-  const d = new Date();
-  return new Date(d.getFullYear(), d.getMonth(), 1).toISOString().slice(0, 10);
+  return awalBulan();
 }
 function hariIni() {
-  return new Date().toISOString().slice(0, 10);
+  return kunciHari();
 }
 
 function baris(l) {

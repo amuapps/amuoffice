@@ -14,7 +14,7 @@ import { getAuth, EmailAuthProvider, reauthenticateWithCredential, updatePasswor
   updateEmail }
   from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 
-import { FIREBASE, MODE_UJI, ZONA } from "./config.js?v=3.16.1";
+import { FIREBASE, MODE_UJI, ZONA } from "./config.js?v=4.0.0";
 
 export const app = initializeApp(FIREBASE);
 export const auth = getAuth(app);
@@ -113,6 +113,21 @@ export async function nomorBerikutnyaBulanan(kunci, awalan) {
     return berikut;
   });
   return `${awalan}/${tahun}/${ROMAWI[bulan - 1]}/${String(angka).padStart(4, "0")}`;
+}
+
+// Versi yang dipakai DI DALAM transaksi lain (mis. BAST): nomor baru
+// hanya terpakai kalau seluruh transaksinya berhasil, jadi tidak ada
+// nomor yang loncat. Panggil sebelum penulisan apa pun, lalu
+// panggil simpan() bersama penulisan lainnya.
+export async function siapkanNomorBulanan(trx, kunci, awalan) {
+  const { tahun, bulan } = bulanTahunSekarang();
+  const ref = doc(dbase, "counters", `${kunci}_${tahun}_${String(bulan).padStart(2, "0")}`);
+  const snap = await trx.get(ref);
+  const angka = (snap.exists() ? snap.data().terakhir : 0) + 1;
+  return {
+    nomor: `${awalan}/${tahun}/${ROMAWI[bulan - 1]}/${String(angka).padStart(4, "0")}`,
+    simpan: () => trx.set(ref, { terakhir: angka, diubah: serverTimestamp() }, { merge: true }),
+  };
 }
 
 // Nomor kuitansi yang IKUT nomor SPK-nya — KWT/2026/0002-1,

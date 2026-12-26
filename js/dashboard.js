@@ -3,31 +3,22 @@
 // tombol, biar tampilan utamanya bersih — baru muncul kalau memang
 // mau menyaring datanya.
 
-import { dbase, collection, getDocs, query, where, orderBy } from "./db.js?v=3.16.1";
-import { sesi } from "./auth.js?v=3.16.1";
-import { muatTipe } from "./tipe.js?v=3.16.1";
-import { rupiah, aman, namaTampilan } from "./ui.js?v=3.16.1";
-import { resolveNamaSales, hargaEfektif } from "./cetak.js?v=3.16.1";
+import { dbase, collection, getDocs, query, where, orderBy } from "./db.js?v=4.0.0";
+import { sesi } from "./auth.js?v=4.0.0";
+import { muatTipe } from "./tipe.js?v=4.0.0";
+import { rupiah, aman, namaTampilan } from "./ui.js?v=4.0.0";
+import { resolveNamaSales, hargaEfektif, sudahLunas } from "./cetak.js?v=4.0.0";
 
 const NAMA_BULAN = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
   "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
 
-const IKON_KPI = ["📄", "💰", "✅", "📈"];
-const WARNA_KPI = ["#5B8DEF", "#7C5CFC", "#22B07D", "#F5A623"];
 
 function kartuKpi(judul, nilai, sub, idx) {
-  return `<article class="kartu kartu--klik" data-kpi="${idx}"
-              style="border-top:3px solid ${WARNA_KPI[idx]};cursor:pointer">
-    <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">
-      <div style="width:34px;height:34px;border-radius:9px;
-                  background:${WARNA_KPI[idx]}22;color:${WARNA_KPI[idx]};
-                  display:flex;align-items:center;justify-content:center;
-                  font-size:17px">${IKON_KPI[idx]}</div>
-      <p class="kartu-sub" style="margin:0">${aman(judul)}</p>
-    </div>
-    <p class="angka-besar" style="color:${WARNA_KPI[idx]}">${nilai}</p>
+  return `<article class="kartu kartu--klik" data-kpi="${idx}" style="cursor:pointer">
+    <p class="kartu-sub" style="margin:0">${aman(judul)}</p>
+    <p class="angka-besar" style="font-size:22px;margin:2px 0 0">${nilai}</p>
     ${sub ? `<p class="kartu-rinci">${aman(sub)}</p>` : ""}
-    <p class="kunci" style="margin:4px 0 0">Klik untuk lihat detail →</p>
+    <p class="kunci" style="margin:6px 0 0">Lihat rincian</p>
   </article>`;
 }
 
@@ -65,17 +56,17 @@ function grafikTren(perBulan) {
   return `<svg viewBox="0 0 ${lebar} ${tinggi}" style="width:100%;height:auto;display:block">
     <defs>
       <linearGradient id="gTren" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="#7C5CFC" stop-opacity=".35"/>
-        <stop offset="100%" stop-color="#7C5CFC" stop-opacity="0"/>
+        <stop offset="0%" stop-color="#0A737D" stop-opacity=".35"/>
+        <stop offset="100%" stop-color="#0A737D" stop-opacity="0"/>
       </linearGradient>
     </defs>
     <polygon points="${area}" fill="url(#gTren)"/>
-    <polyline points="${garis}" fill="none" stroke="#7C5CFC" stroke-width="2.5"
+    <polyline points="${garis}" fill="none" stroke="#0A737D" stroke-width="2.5"
       stroke-linecap="round" stroke-linejoin="round"/>
     ${titik.map(([x, y], i) => `<circle cx="${x}" cy="${y}" r="7" fill="transparent"
         style="cursor:pointer" data-bar-bulan="${i}">
       <title>${NAMA_BULAN[i]}: ${perBulan[i]} — klik untuk detail</title></circle>
-      <circle cx="${x}" cy="${y}" r="3.2" fill="#7C5CFC" style="pointer-events:none"/>`).join("")}
+      <circle cx="${x}" cy="${y}" r="3.2" fill="#0A737D" style="pointer-events:none"/>`).join("")}
   </svg>
   <div style="display:flex;justify-content:space-between;font-size:10px;
               color:var(--abu-2);margin-top:2px">
@@ -83,7 +74,7 @@ function grafikTren(perBulan) {
   </div>`;
 }
 
-const WARNA_PERINGKAT = ["#22B07D", "#5B8DEF", "#C0392B"];
+const WARNA_PERINGKAT = ["#22B07D", "#0A737D", "#C0392B"];
 
 // Tabel detail lengkap — dipakai bareng oleh SEMUA titik interaktif
 // di dashboard (klik KPI, klik bar tipe, klik titik tren, klik
@@ -160,17 +151,9 @@ export async function halamanDashboard(wadah) {
   const daftarTahun = [tahunSekarang, tahunSekarang - 1, tahunSekarang - 2];
 
   wadah.innerHTML = `<section class="lembar">
-    <div style="background:linear-gradient(120deg,#4A2FBD,#5B8DEF);
-                border-radius:14px;padding:18px 20px;color:#fff;
-                display:flex;justify-content:space-between;align-items:center;
-                margin-bottom:16px">
-      <div>
-        <h2 class="judul" style="color:#fff;margin:0">📊 Dashboard Penjualan</h2>
-        <p style="margin:4px 0 0;opacity:.85;font-size:12.5px">
-          ${aman(daftarTahun[0])} · Ringkasan performa showroom</p>
-      </div>
-      <button class="tombol tombol--kecil" id="toggle-filter"
-              style="background:rgba(255,255,255,.18);color:#fff;border:0">Filter</button>
+    <div class="lembar-atas">
+      <h2 class="judul">Dashboard penjualan</h2>
+      <button class="tombol tombol--kecil" id="toggle-filter">Filter</button>
     </div>
 
     <div id="panel-filter" class="lembar" style="margin-top:10px" hidden>
@@ -215,7 +198,7 @@ export async function halamanDashboard(wadah) {
 
     <div class="dua" style="margin-top:16px;align-items:start">
       <div class="lembar">
-        <h3 class="judul" style="font-size:15px">Unit Terjual per Tipe</h3>
+        <h3 class="judul" style="font-size:15px">SPK per Tipe Motor</h3>
         <div id="d-bar-tipe" style="margin-top:10px"><p class="hampa">Memuat…</p></div>
       </div>
       <div class="lembar">
@@ -269,7 +252,9 @@ export async function halamanDashboard(wadah) {
       where("dibuatPada", "<=", sampai),
       orderBy("dibuatPada", "desc")
     ));
-    dataSpk = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    // SPK batal tidak dihitung sebagai penjualan.
+    dataSpk = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+      .filter((t) => t.status !== "batal");
 
     // Nama sales yang tampil — untuk SPK baru cukup namaTampilan()
     // (langsung tahu dari salesPeran). SPK LAMA (sebelum salesPeran
@@ -319,7 +304,7 @@ export async function halamanDashboard(wadah) {
     const terpilih = terapkanFilter();
 
     const totalNilai = terpilih.reduce((s, t) => s + hargaEfektif(t), 0);
-    const lunas = terpilih.filter((t) => t.statusBayar === "lunas").length;
+    const lunas = terpilih.filter((t) => sudahLunas(t)).length;
     const rata = terpilih.length ? Math.round(totalNilai / terpilih.length) : 0;
     wadah.querySelector("#d-kpi").innerHTML =
       kartuKpi("Total SPK", terpilih.length, null, 0) +
@@ -331,7 +316,7 @@ export async function halamanDashboard(wadah) {
       el.addEventListener("click", () => {
         const idx = el.dataset.kpi;
         if (idx === "2") {
-          tampilkanDetail("Unit Lunas", terpilih.filter((t) => t.statusBayar === "lunas"));
+          tampilkanDetail("Unit Lunas", terpilih.filter((t) => sudahLunas(t)));
         } else {
           tampilkanDetail("Semua SPK (sesuai filter)", terpilih);
         }
@@ -346,12 +331,12 @@ export async function halamanDashboard(wadah) {
     const listTipe = Object.entries(perTipe).sort((a, b) => b[1] - a[1]).slice(0, 8);
     const maksTipe = listTipe.length ? listTipe[0][1] : 0;
     wadah.querySelector("#d-bar-tipe").innerHTML = listTipe.length
-      ? listTipe.map(([nama, n]) => barisBar(nama, n, maksTipe, "#5B8DEF")).join("")
+      ? listTipe.map(([nama, n]) => barisBar(nama, n, maksTipe, "#0A737D")).join("")
       : `<p class="hampa">Belum ada data.</p>`;
     wadah.querySelectorAll("[data-bar-tipe]").forEach((el) => {
       el.addEventListener("click", () => {
         const namaTipe = el.dataset.barTipe;
-        tampilkanDetail(`Unit Terjual — ${namaTipe}`,
+        tampilkanDetail(`SPK — ${namaTipe}`,
           terpilih.filter((t) => t.tipeNama === namaTipe));
       });
     });

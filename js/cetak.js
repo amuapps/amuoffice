@@ -8,16 +8,16 @@
 // aplikasi utama (sidebar, tab, dsb).
 
 import { dbase, doc, getDoc, setDoc, updateDoc, serverTimestamp, catat,
-  nomorKuitansiSpk } from "./db.js?v=3.16.1";
-import { SHOWROOM, SYARAT_SPK, MASA_BERLAKU_SPK, DP_MINIMUM } from "./config.js?v=3.16.1";
-import { rupiah, terbilang, aman, tanggal } from "./ui.js?v=3.16.1";
-import { rekeningDari, muatRekening } from "./rekening.js?v=3.16.1";
-import { leasingDari, muatLeasing } from "./leasing.js?v=3.16.1";
-import { konfirmasi, tanya } from "./dialog.js?v=3.16.1";
-import { konfirmasiPassword, bolehAkses, sesi } from "./auth.js?v=3.16.1";
-import { muatTipe, tipeDari } from "./tipe.js?v=3.16.1";
-import { buatNotifikasi } from "./notifikasi.js?v=3.16.1";
-import { kabar } from "./ui.js?v=3.16.1";
+  nomorKuitansiSpk } from "./db.js?v=4.0.0";
+import { SHOWROOM, SYARAT_SPK, MASA_BERLAKU_SPK, DP_MINIMUM } from "./config.js?v=4.0.0";
+import { rupiah, terbilang, aman, tanggal, kunciHari } from "./ui.js?v=4.0.0";
+import { rekeningDari, muatRekening } from "./rekening.js?v=4.0.0";
+import { leasingDari, muatLeasing } from "./leasing.js?v=4.0.0";
+import { konfirmasi, tanya } from "./dialog.js?v=4.0.0";
+import { konfirmasiPassword, bolehAkses, sesi } from "./auth.js?v=4.0.0";
+import { muatTipe, tipeDari } from "./tipe.js?v=4.0.0";
+import { buatNotifikasi } from "./notifikasi.js?v=4.0.0";
+import { kabar } from "./ui.js?v=4.0.0";
 
 function baris(label, isi) {
   return `<tr><td class="c-label">${label}</td>
@@ -725,7 +725,7 @@ export async function cetakTagihanLeasing(t) {
 
     <section class="c-dua">
       <table class="c-tabel">
-        ${baris("Kepada Yth.", aman(leasing?.nama || "-"))}
+        ${baris("Kepada Yth.", leasing?.nama || "-")}
         ${baris("Perihal", "Pencairan pembiayaan kendaraan konsumen berikut")}
       </table>
       <table class="c-tabel">
@@ -763,6 +763,7 @@ export async function cetakTagihanLeasing(t) {
         <p class="c-sub">RINCIAN TAGIHAN</p>
         <table class="c-harga c-total">
           <tr><td>Harga OTR</td><td class="c-kanan">${rupiah(t.hargaOtr)}</td></tr>
+          ${t.diskon ? `<tr><td>Diskon</td><td class="c-kanan">− ${rupiah(t.diskon)}</td></tr>` : ""}
           <tr><td>DP diterima showroom</td>
               <td class="c-kanan">− ${rupiah(totalDibayar)}</td></tr>
           <tr><td><b>Ditagihkan ke ${aman(leasing?.nama || "Leasing")}</b></td>
@@ -1045,7 +1046,7 @@ export async function unduhExcel(daftar, petaUnit) {
     });
     wsR["!cols"] = [{ wch: 30 }, { wch: 60 }];
     X.utils.book_append_sheet(wb, wsR, "Ringkasan");
-    X.writeFile(wb, `riwayat-spk-${new Date().toISOString().slice(0, 10)}.xlsx`);
+    X.writeFile(wb, `riwayat-spk-${kunciHari()}.xlsx`);
   } catch (err) {
     kabar("Gagal membuat Excel: " + err.message, "rem");
   }
@@ -1255,6 +1256,7 @@ export async function cetakTagihanLeasingBatch(daftar) {
           <p class="c-sub">TAGIHAN</p>
           <table class="c-tabel">
             ${baris("Harga OTR", rupiah(t.hargaOtr))}
+            ${t.diskon ? baris("Diskon", rupiah(t.diskon)) : ""}
             ${baris("DP diterima showroom", rupiah(totalDibayar))}
             ${baris("Ditagihkan ke leasing", rupiah(tagihan))}
           </table>
@@ -1419,270 +1421,6 @@ export async function cetakKoreksiRiwayatBayar(t, koreksi) {
   tabBaru.document.body.innerHTML = isi;
 }
 
-// ── BAST (Berita Acara Serah Terima) Berkas ke Biro Jasa ─────────
-// Dicetak otomatis begitu Biro Jasa mengonfirmasi terima berkas
-// (KTP + Faktur) — bukti sah dua pihak, layout kotak-kotak (seperti
-// tabel Excel) + watermark, sesuai yang diminta.
-export async function cetakBastBerkas(t, dok) {
-  const tabBaru = window.open("", "_blank");
-  if (!tabBaru) {
-    alert("Browser memblokir tab baru. Izinkan pop-up untuk situs ini, lalu coba lagi.");
-    return;
-  }
-  // Detail unit (No. Rangka/Mesin) diambil langsung dari Data Unit —
-  // di transaksi cuma disimpan ID-nya, bukan salinannya. Biro Jasa
-  // butuh ini buat urus STNK/BPKB, jadi wajib ikut di BAST.
-  let unit = null;
-  if (t.unitId) {
-    try {
-      const snap = await getDoc(doc(dbase, "units", t.unitId));
-      if (snap.exists()) unit = snap.data();
-    } catch { /* unit tidak wajib ada untuk tetap bisa cetak */ }
-  }
-
-  tabBaru.document.write(`<!DOCTYPE html><html lang="id"><head>
-    <meta charset="utf-8"><title>BAST Berkas — ${aman(t.spkNo)}</title>
-    <style>${CSS_KUITANSI}
-      .bast-tabel { width:100%; border-collapse:collapse; margin-top:10px; }
-      .bast-tabel th, .bast-tabel td {
-        border:1px solid #333; padding:6px 8px; font-size:12.5px; text-align:left;
-      }
-      .bast-tabel th { background:#f0f0f0; }
-      .bast-watermark {
-        position:fixed; top:45%; left:50%; transform:translate(-50%,-50%) rotate(-30deg);
-        font-size:64px; font-weight:800; color:rgba(0,0,0,0.06); z-index:0;
-        white-space:nowrap; pointer-events:none;
-      }
-    </style></head>
-    <body><p style="text-align:center;color:#777">Menyiapkan lembar cetak…</p></body></html>`);
-  tabBaru.document.close();
-
-  const isi = `<div class="bast-watermark">${aman(SHOWROOM.nama)}</div>
-  <div class="k-kuitansi" style="position:relative;z-index:1">
-    <div class="k-atas">
-      <div class="k-kop">
-        <img class="k-kop-logo" src="${location.origin}/logo.png" alt="">
-        <div><p class="k-pt">${aman(SHOWROOM.nama)}</p></div>
-      </div>
-      <table class="k-jenis-tabel">
-        <tr><td>KETERANGAN</td><td>Serah Terima Berkas ke Biro Jasa</td></tr>
-      </table>
-    </div>
-
-    <h2 class="k-judul">BERITA ACARA SERAH TERIMA (BAST)</h2>
-    <p class="k-nomor-tgl">${tanggal(dok.berkasDikonfirmasiPada || new Date())}</p>
-
-    <table class="bast-tabel">
-      <tr><th style="width:36%">No. SPK</th><td>${aman(t.spkNo)}</td></tr>
-      <tr><th>Nama di KTP (untuk STNK)</th><td>${aman(t.pembeli?.nama || "-")}</td></tr>
-      <tr><th>NIK</th><td class="mono">${aman(t.pembeli?.nik || "-")}</td></tr>
-      <tr><th>Unit</th><td>${aman(t.tipeNama)} · ${aman(t.warna)}</td></tr>
-      <tr><th>No. Rangka</th><td class="mono">${aman(unit?.noRangka || "-")}</td></tr>
-      <tr><th>No. Mesin</th><td class="mono">${aman(unit?.noMesin || "-")}</td></tr>
-      <tr><th>Diserahkan Oleh</th>
-        <td>${aman(dok.berkasDiserahkanOlehNama)} — ${tanggal(dok.berkasDiserahkanPada)}</td></tr>
-      <tr><th>Diterima Oleh (Biro Jasa)</th>
-        <td>${aman(dok.biroJasaNama)} — ${tanggal(dok.berkasDikonfirmasiPada)}</td></tr>
-    </table>
-
-    <p class="k-kecil" style="margin-top:12px">Dokumen yang diserahterimakan:</p>
-    <table class="bast-tabel">
-      <tr><th style="width:8%">No.</th><th>Dokumen</th><th style="width:20%">Jumlah</th></tr>
-      <tr><td>1</td><td>KTP Pembeli/Pemakai</td><td>1 lembar</td></tr>
-      <tr><td>2</td><td>Faktur Kendaraan</td><td>1 lembar</td></tr>
-    </table>
-
-    <section class="k-ttd">
-      <div><span class="k-garis"></span>Diserahkan Oleh
-        <br><span class="k-kecil">${aman(SHOWROOM.nama)}</span></div>
-      <div><span class="k-garis"></span>Diterima Oleh
-        <br><span class="k-kecil">${aman(dok.biroJasaNama)}</span></div>
-    </section>
-    <p class="k-kaki">Dicetak otomatis oleh sistem — ${tanggal(new Date())}</p>
-  </div>
-
-  <div class="aksi-cetak">
-    <button type="button" onclick="window.print()">Cetak / Simpan PDF</button>
-  </div>`;
-
-  tabBaru.document.body.innerHTML = isi;
-}
-
-// ── BAST Berkas GABUNGAN (banyak SPK sekaligus) ─────────────────
-// Dipakai dari Tracking Dokumen saat beberapa SPK dicentang. SPK
-// dikelompokkan per Biro Jasa — satu Biro Jasa satu lembar BAST.
-export async function cetakBastBerkasBanyak(daftar) {
-  const list = (daftar || []).filter(Boolean);
-  if (!list.length) return;
-  const tabBaru = window.open("", "_blank");
-  if (!tabBaru) {
-    alert("Browser memblokir tab baru. Izinkan pop-up untuk situs ini, lalu coba lagi.");
-    return;
-  }
-  tabBaru.document.write(`<!DOCTYPE html><html lang="id"><head>
-    <meta charset="utf-8"><title>BAST Berkas (${list.length} SPK)</title>
-    <style>${CSS_KUITANSI}
-      .bast-tabel { width:100%; border-collapse:collapse; margin-top:10px; }
-      .bast-tabel th, .bast-tabel td {
-        border:1px solid #333; padding:5px 7px; font-size:12px; text-align:left;
-      }
-      .bast-tabel th { background:#e3e3e3; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
-      .bast-watermark {
-        position:absolute; top:45%; left:50%; transform:translate(-50%,-50%) rotate(-30deg);
-        font-size:60px; font-weight:800; color:rgba(0,0,0,0.06); z-index:0;
-        white-space:nowrap; pointer-events:none;
-      }
-      .bast-hal { position:relative; overflow:hidden; }
-      .bast-hal + .bast-hal { page-break-before: always; break-before: page; }
-    </style></head>
-    <body><p style="text-align:center;color:#777">Menyiapkan lembar cetak…</p></body></html>`);
-  tabBaru.document.close();
-
-  const unitPer = new Map();
-  await Promise.all(list.map(async ({ t }) => {
-    if (!t.unitId) return;
-    try {
-      const snap = await getDoc(doc(dbase, "units", t.unitId));
-      if (snap.exists()) unitPer.set(t.id, snap.data());
-    } catch { /* unit tidak wajib */ }
-  }));
-
-  const grup = new Map();
-  list.forEach((x) => {
-    const k = x.dok.biroJasaNama || "-";
-    if (!grup.has(k)) grup.set(k, []);
-    grup.get(k).push(x);
-  });
-
-  const halaman = [...grup].map(([namaBiro, isi]) => `<div class="bast-hal">
-    <div class="bast-watermark">${aman(SHOWROOM.nama)}</div>
-    <div class="k-kuitansi" style="position:relative;z-index:1">
-      <div class="k-atas">
-        <div class="k-kop">
-          <img class="k-kop-logo" src="${location.origin}/logo.png" alt="">
-          <div><p class="k-pt">${aman(SHOWROOM.nama)}</p></div>
-        </div>
-        <table class="k-jenis-tabel">
-          <tr><td>KETERANGAN</td><td>Serah Terima Berkas ke Biro Jasa</td></tr>
-        </table>
-      </div>
-      <h2 class="k-judul">BERITA ACARA SERAH TERIMA (BAST) BERKAS</h2>
-      <p class="k-nomor-tgl">${tanggal(new Date())} · ${isi.length} SPK · Biro Jasa: ${aman(namaBiro)}</p>
-      <p class="k-kecil" style="margin-top:8px">Dokumen yang diserahterimakan untuk setiap SPK:
-        KTP Pembeli/Pemakai (1 lembar) dan Faktur Kendaraan (1 lembar).</p>
-      <table class="bast-tabel">
-        <tr><th style="width:5%">No.</th><th>No. SPK</th><th>Nama di KTP (STNK)</th><th>NIK</th>
-          <th>Unit / Warna</th><th>No. Rangka</th><th>No. Mesin</th></tr>
-        ${isi.map(({ t }, i) => {
-          const u = unitPer.get(t.id);
-          return `<tr><td>${i + 1}</td><td class="mono">${aman(t.spkNo)}</td>
-            <td>${aman(t.pembeli?.nama || "-")}</td><td class="mono">${aman(t.pembeli?.nik || "-")}</td>
-            <td>${aman(t.tipeNama)} · ${aman(t.warna || "")}</td>
-            <td class="mono">${aman(u?.noRangka || "-")}</td><td class="mono">${aman(u?.noMesin || "-")}</td></tr>`;
-        }).join("")}
-      </table>
-      <section class="k-ttd">
-        <div><span class="k-garis"></span>Diserahkan Oleh
-          <br><span class="k-kecil">${aman(SHOWROOM.nama)}</span></div>
-        <div><span class="k-garis"></span>Diterima Oleh
-          <br><span class="k-kecil">${aman(namaBiro)}</span></div>
-      </section>
-      <p class="k-kaki">Dicetak otomatis oleh sistem — ${tanggal(new Date())}</p>
-    </div>
-  </div>`).join("");
-
-  tabBaru.document.body.innerHTML = halaman + `<div class="aksi-cetak">
-    <button type="button" onclick="window.print()">Cetak / Simpan PDF</button></div>`;
-}
-
-// ── BAST Dokumen Jadi (STNK/BPKB/Plat) dari Biro Jasa ke Admin ──
-// Arah sebaliknya dari cetakBastBerkas — dan bisa GABUNG beberapa
-// dokumen sekaligus kalau selesainya bersamaan (jenisList), sesuai
-// kesepakatan awal.
-const LABEL_JENIS_DOKUMEN = { stnk: "STNK", bpkb: "BPKB", plat: "Plat Nomor" };
-export async function cetakBastDokumenJadi(t, dok, jenisList) {
-  const tabBaru = window.open("", "_blank");
-  if (!tabBaru) {
-    alert("Browser memblokir tab baru. Izinkan pop-up untuk situs ini, lalu coba lagi.");
-    return;
-  }
-  let unit = null;
-  if (t.unitId) {
-    try {
-      const snap = await getDoc(doc(dbase, "units", t.unitId));
-      if (snap.exists()) unit = snap.data();
-    } catch { /* unit tidak wajib ada untuk tetap bisa cetak */ }
-  }
-
-  tabBaru.document.write(`<!DOCTYPE html><html lang="id"><head>
-    <meta charset="utf-8"><title>BAST Dokumen — ${aman(t.spkNo)}</title>
-    <style>${CSS_KUITANSI}
-      .bast-tabel { width:100%; border-collapse:collapse; margin-top:10px; }
-      .bast-tabel th, .bast-tabel td {
-        border:1px solid #333; padding:6px 8px; font-size:12.5px; text-align:left;
-      }
-      .bast-tabel th { background:#f0f0f0; }
-      .bast-watermark {
-        position:fixed; top:45%; left:50%; transform:translate(-50%,-50%) rotate(-30deg);
-        font-size:64px; font-weight:800; color:rgba(0,0,0,0.06); z-index:0;
-        white-space:nowrap; pointer-events:none;
-      }
-    </style></head>
-    <body><p style="text-align:center;color:#777">Menyiapkan lembar cetak…</p></body></html>`);
-  tabBaru.document.close();
-
-  const isi = `<div class="bast-watermark">${aman(SHOWROOM.nama)}</div>
-  <div class="k-kuitansi" style="position:relative;z-index:1">
-    <div class="k-atas">
-      <div class="k-kop">
-        <img class="k-kop-logo" src="${location.origin}/logo.png" alt="">
-        <div><p class="k-pt">${aman(SHOWROOM.nama)}</p></div>
-      </div>
-      <table class="k-jenis-tabel">
-        <tr><td>KETERANGAN</td><td>Serah Terima Dokumen Jadi dari Biro Jasa</td></tr>
-      </table>
-    </div>
-
-    <h2 class="k-judul">BERITA ACARA SERAH TERIMA (BAST)</h2>
-    <p class="k-nomor-tgl">${tanggal(new Date())}</p>
-
-    <table class="bast-tabel">
-      <tr><th style="width:36%">No. SPK</th><td>${aman(t.spkNo)}</td></tr>
-      <tr><th>Nama di KTP (STNK atas nama)</th><td>${aman(t.pembeli?.nama || "-")}</td></tr>
-      <tr><th>NIK</th><td class="mono">${aman(t.pembeli?.nik || "-")}</td></tr>
-      <tr><th>Unit</th><td>${aman(t.tipeNama)} · ${aman(t.warna)}</td></tr>
-      <tr><th>No. Rangka</th><td class="mono">${aman(unit?.noRangka || "-")}</td></tr>
-      <tr><th>No. Mesin</th><td class="mono">${aman(unit?.noMesin || "-")}</td></tr>
-      ${dok.noPolisi ? `<tr><th>No. Polisi</th><td class="mono">${aman(dok.noPolisi)}</td></tr>` : ""}
-      <tr><th>Biro Jasa</th><td>${aman(dok.biroJasaNama)}</td></tr>
-    </table>
-
-    <p class="k-kecil" style="margin-top:12px">Dokumen yang diserahterimakan:</p>
-    <table class="bast-tabel">
-      <tr><th style="width:8%">No.</th><th>Dokumen</th><th>Diserahkan</th><th>Dikonfirmasi</th></tr>
-      ${jenisList.map((j, i) => `<tr>
-        <td>${i + 1}</td><td>${LABEL_JENIS_DOKUMEN[j]}</td>
-        <td>${tanggal(dok[`${j}DiserahkanPada`])}</td>
-        <td>${tanggal(dok[`${j}DikonfirmasiPada`] || new Date())}</td>
-      </tr>`).join("")}
-    </table>
-
-    <section class="k-ttd">
-      <div><span class="k-garis"></span>Diserahkan Oleh
-        <br><span class="k-kecil">${aman(dok.biroJasaNama)}</span></div>
-      <div><span class="k-garis"></span>Diterima Oleh
-        <br><span class="k-kecil">${aman(SHOWROOM.nama)}</span></div>
-    </section>
-    <p class="k-kaki">Dicetak otomatis oleh sistem — ${tanggal(new Date())}</p>
-  </div>
-
-  <div class="aksi-cetak">
-    <button type="button" onclick="window.print()">Cetak / Simpan PDF</button>
-  </div>`;
-
-  tabBaru.document.body.innerHTML = isi;
-}
-
 // ── Catat Pembayaran & Cetak Kuitansi ───────────────────────────
 // Satu SPK bisa dibayar bertahap: DP dulu, lalu cicilan/pelunasan
 // menyusul — tiap pembayaran dapat kuitansi & nomor sendiri, bukan
@@ -1696,6 +1434,13 @@ const sedangMemprosesPembayaran = new Set();
 
 export async function mintaCetakKuitansi(t, muatUlang) {
   if (!t) return;
+  // Terima pembayaran & kuitansi khusus Owner/Admin. Tanpa penjaga ini,
+  // pembayaran dari akun Sales tersimpan tapi QR kuitansinya ditolak
+  // server, sehingga prosesnya berhenti di tengah jalan.
+  if (!bolehAkses("cetak.dokumen")) {
+    kabar("Terima pembayaran & cetak kuitansi hanya bisa dilakukan Owner/Admin.", "rem");
+    return;
+  }
 
   // ── Sudah lunas: tidak ada lagi yang bisa dicatat, cuma cetak
   // ulang kuitansi TERAKHIR. Sekalian pastikan unitnya (kalau ada)

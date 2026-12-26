@@ -3,14 +3,30 @@
 // git log atau semacamnya — ini aplikasi sederhana tanpa proses
 // build/CI, jadi cukup ditulis tangan di sini).
 
-import { sesi, konfirmasiPassword } from "./auth.js?v=3.16.1";
-import { VERSI } from "./config.js?v=3.16.1";
-import { aman, rupiah, kabar } from "./ui.js?v=3.16.1";
-import { konfirmasi, tanya } from "./dialog.js?v=3.16.1";
+import { sesi, konfirmasiPassword } from "./auth.js?v=4.0.0";
+import { VERSI } from "./config.js?v=4.0.0";
+import { aman, rupiah, kabar } from "./ui.js?v=4.0.0";
+import { konfirmasi, tanya } from "./dialog.js?v=4.0.0";
 import { dbase, collection, getDocs, query, where, doc, getDoc, setDoc,
-  deleteDoc, updateDoc, catat } from "./db.js?v=3.16.1";
+  deleteDoc, updateDoc, catat } from "./db.js?v=4.0.0";
 
 const RIWAYAT = [
+  {
+    versi: "4.0.0", tanggal: "Desember 2026",
+    judul: "Serah Terima Lengkap Ber-BAST, Tanpa Password Berulang, Tampilan Baru",
+    butir: [
+      "Menu Biro Jasa & Dokumen dibangun ulang per tahap: Siap ke biro, Di Biro Jasa, Perlu disetujui, Siap ke konsumen, BPKB ke leasing, Selesai.",
+      "Serah terima baru: Admin ke konsumen (STNK, plat, BPKB cash) dan Admin ke leasing (BPKB kredit, bisa banyak sekaligus per leasing).",
+      "Setiap serah terima cukup centang lalu setuju. BAST langsung terbit dengan nomor berurutan (BAST/2026/XII/0001) dan tersimpan di Arsip BAST. Password tidak diminta lagi.",
+      "Penerima bisa menghilangkan centang dokumen yang tidak ada; dokumen itu kembali ke pihak yang menyerahkan.",
+      "Biro Jasa: catat progres, No. Polisi, No. BPKB, target selesai, dan kendala. Biro tanpa akun login tetap bisa dicatat Admin.",
+      "BPKB cash tertahan sampai lunas (Owner bisa mengecualikan). BPKB kredit hanya bisa ke leasing SPK tersebut.",
+      "Persetujuan Perubahan tidak lagi meminta password. Password tetap diminta untuk kuitansi pertama, perubahan SPK oleh Owner yang menyentuh uang/unit, penghapusan, dan migrasi.",
+      "PERBAIKAN: Admin tidak bisa membuka Tracking Dokumen; terbilang 10 dan 11 juta salah di kuitansi; SPK batal ikut dihitung di laporan dan dashboard; unit terkunci saat simpan SPK gagal; SPK lunas berdiskon masih bisa dibatalkan; dan lainnya.",
+      "KEAMANAN: Biro Jasa tidak lagi bisa membaca SPK (harga, fee, cashback), data konsumen, maupun stok. Wajib Publish ulang firestore.rules.",
+      "Tampilan baru: beranda Tugas Hari Ini, menu bawah di HP, form SPK tiga langkah dengan ringkasan harga.",
+    ],
+  },
   {
     versi: "3.16.1", tanggal: "September 2026",
     judul: "Tracking Dokumen Model Tabel & Geser Kiri-Kanan",

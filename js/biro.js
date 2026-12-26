@@ -4,21 +4,20 @@
 // kendaraan — modul ini yang mencatat SIAPA biro jasanya dan
 // BERAPA biaya sungguhannya per SPK.
 //
-// SELURUH halaman ini (baca & tulis) sengaja dibatasi cuma Owner —
-// sama seperti Master Agen, karena biaya biro jasa juga rahasia
-// internal.
+// Halaman ini dibatasi untuk Owner. Admin hanya membaca daftarnya
+// (firestore.rules) untuk memilih biro saat menyerahkan berkas.
 
 import {
   dbase, collection, doc, getDocs, setDoc, updateDoc, query, orderBy, where,
   serverTimestamp, catat, tandaBaru,
-} from "./db.js?v=3.16.1";
-import { bolehAkses, sesi } from "./auth.js?v=3.16.1";
-import { aman, kabar, pasangHurufBesar } from "./ui.js?v=3.16.1";
-import { konfirmasi, tanya } from "./dialog.js?v=3.16.1";
-import { buatAkun, pesanBuat } from "./pengaturan.js?v=3.16.1";
+} from "./db.js?v=4.0.0";
+import { bolehAkses, sesi } from "./auth.js?v=4.0.0";
+import { aman, kabar, pasangHurufBesar } from "./ui.js?v=4.0.0";
+import { konfirmasi, tanya } from "./dialog.js?v=4.0.0";
+import { buatAkun, pesanBuat } from "./pengaturan.js?v=4.0.0";
 import { sendPasswordResetEmail } from
   "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { auth } from "./db.js?v=3.16.1";
+import { auth } from "./db.js?v=4.0.0";
 
 let cache = [];
 
@@ -160,9 +159,9 @@ export async function halamanBiro(wadah) {
       <h2 class="judul">Master Biro Jasa</h2>
       <button class="tombol tombol--kecil tombol--isi" id="tambah-biro">Tambah</button>
     </div>
-    <p class="petunjuk">Vendor pengurusan STNK/BPKB. Komponen BBN pada
-      harga OTR itu biaya yang dibayarkan ke biro jasa — dipakai nanti
-      sebagai pilihan "Biro Jasa" di SPK, cuma terlihat Owner.</p>
+    <p class="petunjuk">Vendor pengurusan STNK, plat, dan BPKB. Biro yang
+      punya akses login menyetujui serah terima sendiri; yang tidak punya
+      cukup tanda tangan di kertas BAST dan dicatat Admin.</p>
     <div id="form-biro-wadah"></div>
     <div id="daftar-biro" class="daftar" style="margin-top:14px">
       <p class="hampa">Memuat…</p>
@@ -176,13 +175,25 @@ export async function halamanBiro(wadah) {
     const semua = await muatBiro(true);
     // Ambil semua akun login yang terhubung ke biro jasa (satu query,
     // bukan satu-satu per biro) — dicocokkan di JS lewat biroJasaId.
-    let semuaAkun = [];
+    let semuaAkun = null;
     try {
       const snapAkun = await getDocs(query(
         collection(dbase, "users"), where("peran", "==", "biro_jasa")));
       semuaAkun = snapAkun.docs.map((d) => ({ id: d.id, ...d.data() }));
     } catch { /* gagal muat akun bukan alasan gagalkan daftar biro jasanya */ }
-    const petaAkun = new Map(semuaAkun.map((a) => [a.biroJasaId, a]));
+    const petaAkun = new Map((semuaAkun || []).map((a) => [a.biroJasaId, a]));
+    // Samakan akunUid di master (null = biro ini tidak punya akun aktif).
+    // Akun yang dibuat sebelum v4 ikut tercatat begitu halaman ini dibuka.
+    if (semuaAkun) {
+      semua.forEach((b) => {
+        const a = petaAkun.get(b.id);
+        const uid = a && a.aktif !== false ? a.id : null;
+        if (b.akunUid !== uid) {
+          b.akunUid = uid;
+          updateDoc(doc(dbase, "biro_jasa", b.id), { akunUid: uid }).catch(() => {});
+        }
+      });
+    }
 
     daftarEl.innerHTML = semua.length
       ? semua.map((b) => kartuBiro(b, true, petaAkun.get(b.id) || null)).join("")
@@ -224,6 +235,9 @@ export async function halamanBiro(wadah) {
           biroJasaId: b.id, biroJasaNama: b.nama,
           dibuatOleh: sesi.uid, dibuatPada: serverTimestamp(),
         });
+        // Dipakai Admin untuk mengirim notifikasi (koleksi users hanya
+        // bisa dibaca Owner).
+        await updateDoc(doc(dbase, "biro_jasa", b.id), { akunUid: uid });
         await catat("akun_biro_jasa_dibuat", {
           koleksi: "users", docId: uid, ringkas: `${b.nama} · ${email}`,
         });
