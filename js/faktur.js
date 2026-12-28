@@ -12,13 +12,14 @@
 
 import {
   dbase, collection, doc, getDoc, getDocs, setDoc, updateDoc, query, where, limit,
-  serverTimestamp, catat,
-} from "./db.js?v=4.1.0";
-import { bolehAkses, sesi } from "./auth.js?v=4.1.0";
-import { muatLeasing, leasingDari } from "./leasing.js?v=4.1.0";
-import { dokumenBaru } from "./serah.js?v=4.1.0";
-import { cetakPengajuanFaktur } from "./cetak.js?v=4.1.0";
-import { aman, kabar, tanggal } from "./ui.js?v=4.1.0";
+  serverTimestamp, catat, writeBatch, sertakanLog,
+} from "./db.js?v=5.2.1";
+import { bolehAkses, sesi } from "./auth.js?v=5.2.1";
+import { muatLeasing, leasingDari } from "./leasing.js?v=5.2.1";
+import { dokumenBaru } from "./serah.js?v=5.2.1";
+import { cetakPengajuanFaktur } from "./cetak.js?v=5.2.1";
+import { aman, kabar, tanggal, kunciHari, keTanggal } from "./ui.js?v=5.2.1";
+import { bukaPanel } from "./panel.js?v=5.2.1";
 
 async function tandaiDiajukan({ t, unit }) {
   const ref = doc(dbase, "dokumen_kendaraan", t.id);
@@ -33,26 +34,32 @@ async function tandaiDiajukan({ t, unit }) {
 }
 
 export async function halamanFaktur(wadah) {
-  if (!bolehAkses("cetak.dokumen")) {
+  const bisaAjukan = bolehAkses("cetak.dokumen"), bisaTerima = bolehAkses("faktur.terima");
+  if (!bisaAjukan && !bisaTerima) {
     wadah.innerHTML = `<section class="lembar"><div class="hampa">
       <p>Anda tidak punya akses ke Pengajuan Faktur.</p></div></section>`;
     return;
   }
   wadah.innerHTML = `<section class="lembar">
     <div class="lembar-atas">
-      <h2 class="judul">Pengajuan Faktur</h2>
-      <button class="tombol tombol--kecil" id="fk-cetak-terpilih"
+      <h2 class="judul">${bisaAjukan ? "Pengajuan Faktur" : "Faktur Masuk"}</h2>
+      <div class="aksi-kas">${bisaTerima ? `<button class="tombol tombol--isi" id="fk-terima-terpilih" disabled>Catat faktur masuk (0)</button>` : ""}
+      <button class="tombol tombol--kecil" id="fk-cetak-terpilih" ${bisaAjukan ? "" : "hidden"}
         style="background:#0F7B0F;color:#fff;border-color:#0F7B0F" disabled>
-        Cetak terpilih (0)</button>
+        Cetak terpilih (0)</button></div>
     </div>
-    <p class="petunjuk">Lembar pengajuan faktur (warna <b style="color:#0F7B0F">hijau</b>,
+    <p class="petunjuk" ${bisaAjukan ? "hidden" : ""}>Faktur dari main dealer sudah datang? Centang SPK-nya, lalu tekan <b>Catat faktur masuk</b>.
+      Setelah itu berkasnya siap diserahkan ke Biro Jasa.</p>
+    <p class="petunjuk" ${bisaAjukan ? "" : "hidden"}>Lembar pengajuan faktur (warna <b style="color:#0F7B0F">hijau</b>,
       beda dari SPK) berisi data atas nama sesuai KTP, pemakai, dan unit —
       <b>tanpa</b> No. HP, harga, diskon, dan DP. Centang beberapa SPK untuk
       dicetak sekaligus.</p>
     <div class="chip-baris" id="fk-saring">
-      <button class="chip aktif" data-saring="siap">Siap diajukan</button>
+      ${bisaAjukan ? `<button class="chip aktif" data-saring="siap">Siap diajukan</button>
       <button class="chip" data-saring="belum">Belum pernah diajukan</button>
-      <button class="chip" data-saring="sudah">Sudah diajukan</button>
+      <button class="chip" data-saring="tunggu">Menunggu faktur jadi</button>`
+        : `<button class="chip aktif" data-saring="belummasuk">Belum masuk</button>`}
+      <button class="chip" data-saring="terima">Faktur diterima</button>
       <button class="chip" data-saring="indent">Indent (belum ada unit)</button>
       <button class="chip" data-saring="semua">Semua</button>
     </div>
@@ -65,8 +72,12 @@ export async function halamanFaktur(wadah) {
   const cariEl = wadah.querySelector("#fk-cari");
   const tombolTerpilih = wadah.querySelector("#fk-cetak-terpilih");
   let semua = [];          // [{ t, unit, dok }]
-  let saring = "siap";
+  let saring = bisaAjukan ? "siap" : "belummasuk";
   const terpilih = new Set();
+  const tombolTerima = wadah.querySelector("#fk-terima-terpilih");
+  // Faktur bisa dicatat masuk kalau unitnya sudah ada dan belum dicatat.
+  const bisaMasuk = (ids) => ids.map((id) => semua.find((x) => x.t.id === id))
+    .filter((x) => x?.unit && !x.dok?.fakturDiterimaPada);
 
   async function muat() {
     daftarEl.innerHTML = `<p class="hampa">Memuat…</p>`;
@@ -89,18 +100,22 @@ export async function halamanFaktur(wadah) {
   function cocok({ t, unit, dok }) {
     const sudah = !!dok?.fakturDiajukanPada;
     if (saring === "siap" && !unit) return false;
+    if (saring === "belummasuk" && (!unit || dok?.fakturDiterimaPada)) return false;
     if (saring === "belum" && sudah) return false;
-    if (saring === "sudah" && !sudah) return false;
+    if (saring === "tunggu" && (!sudah || dok.fakturDiterimaPada)) return false;
+    if (saring === "terima" && !dok?.fakturDiterimaPada) return false;
     if (saring === "indent" && unit) return false;
     const kata = cariEl.value.trim().toLowerCase();
     if (!kata) return true;
-    return [t.spkNo, t.pembeli?.nama, t.pembeli?.nik, unit?.noRangka, unit?.noMesin, t.tipeNama]
+    return [t.spkNo, t.pembeli?.nama, t.pembeli?.nik, unit?.noRangka, unit?.noMesin, t.tipeNama, dok?.fakturNo]
       .some((x) => String(x || "").toLowerCase().includes(kata));
   }
 
   function perbaruiTombol() {
     tombolTerpilih.disabled = !terpilih.size;
     tombolTerpilih.textContent = `Cetak terpilih (${terpilih.size})`;
+    const masuk = bisaMasuk([...terpilih]).length;
+    if (tombolTerima) { tombolTerima.disabled = !masuk; tombolTerima.textContent = `Catat faktur masuk (${masuk})`; }
   }
 
   function tampil() {
@@ -112,9 +127,8 @@ export async function halamanFaktur(wadah) {
     daftarEl.innerHTML = `<div style="overflow-x:auto"><table class="tabel">
       <thead><tr>
         <th><input type="checkbox" id="fk-semua" title="Pilih semua yang tampil"></th>
-        <th>No. SPK</th><th>Tanggal</th><th>Atas Nama (KTP)</th><th>NIK</th>
-        <th>Unit / Warna</th><th>No. Rangka</th><th>No. Mesin</th><th>Penjualan</th>
-        <th>Diajukan</th><th></th>
+        <th>Atas Nama (KTP)</th><th>No. SPK</th><th>Unit</th><th>No. Rangka / Mesin</th>
+        <th>Penjualan</th><th>Faktur</th>${bisaAjukan ? "<th></th>" : ""}
       </tr></thead>
       <tbody>
         ${hasil.map(({ t, unit, dok }) => {
@@ -122,20 +136,21 @@ export async function halamanFaktur(wadah) {
           return `<tr>
             <td><input type="checkbox" class="fk-pilih" value="${t.id}"
               ${terpilih.has(t.id) ? "checked" : ""}></td>
-            <td class="mono">${aman(t.spkNo)}</td>
-            <td>${tanggal(t.dibuatPada)}</td>
-            <td>${aman(t.pembeli?.nama || "-")}</td>
-            <td class="mono">${aman(t.pembeli?.nik || "-")}</td>
+            <td><b>${aman(t.pembeli?.nama || "-")}</b><small class="mono">${aman(t.pembeli?.nik || "-")}</small></td>
+            <td class="mono">${aman(t.spkNo)}<small>${tanggal(t.dibuatPada)}</small></td>
             <td>${aman(t.tipeNama)}<br><span class="petunjuk" style="margin:0">${aman(t.warna || "")}</span></td>
-            <td class="mono">${unit ? aman(unit.noRangka || "-") : `<span class="tanda tanda--booked">Indent</span>`}</td>
-            <td class="mono">${aman(unit?.noMesin || "-")}</td>
+            <td class="mono">${unit ? aman(unit.noRangka || "-") : `<span class="tanda tanda--booked">Indent</span>`}${unit?.noMesin ? `<small>${aman(unit.noMesin)}</small>` : ""}</td>
             <td>${kredit ? `Kredit<br><span class="petunjuk" style="margin:0">${
               aman(leasingDari(t.kredit?.leasingId)?.nama || "-")}</span>` : "Cash"}</td>
-            <td>${dok?.fakturDiajukanPada
-              ? `<span class="tanda tanda--ready">${tanggal(dok.fakturDiajukanPada)}</span>`
-              : `<span class="tanda tanda--batal">Belum</span>`}</td>
-            <td><button class="tombol tombol--kecil" data-cetak="${t.id}"
-              style="background:#0F7B0F;color:#fff;border-color:#0F7B0F">Cetak</button></td>
+            <td style="white-space:nowrap">${dok?.fakturDiajukanPada
+              ? `<span class="tanda tanda--${dok.fakturDiterimaPada ? "batal" : "booked"}">Diajukan ${tanggal(dok.fakturDiajukanPada)}</span>`
+              : dok?.fakturDiterimaPada ? "" : `<span class="tanda tanda--batal">Belum diajukan</span>`}
+              ${dok?.fakturDiterimaPada ? `<br><span class="tanda tanda--ready">Diterima ${tanggal(dok.fakturDiterimaPada)}</span>
+                ${dok.fakturNo ? `<br><small class="mono">${aman(dok.fakturNo)}</small>` : ""}`
+                : bisaTerima && unit ? `<br><button class="tombol tombol--kecil" data-terima="${t.id}">Catat faktur masuk</button>` : ""}
+              ${dok?.fakturDiterimaPada && bisaTerima ? `<br><button class="tautan" data-terima="${t.id}">Ubah</button>` : ""}</td>
+            ${bisaAjukan ? `<td><button class="tombol tombol--kecil" data-cetak="${t.id}"
+              style="background:#0F7B0F;color:#fff;border-color:#0F7B0F">Cetak</button></td>` : ""}
           </tr>`;
         }).join("")}
       </tbody>
@@ -158,7 +173,44 @@ export async function halamanFaktur(wadah) {
     }));
     daftarEl.querySelectorAll("[data-cetak]").forEach((b) =>
       b.addEventListener("click", () => cetak([b.dataset.cetak])));
+    daftarEl.querySelectorAll("[data-terima]").forEach((b) =>
+      b.addEventListener("click", () => catatDiterima([semua.find((x) => x.t.id === b.dataset.terima)])));
     perbaruiTombol();
+  }
+
+  function catatDiterima(baris) {
+    if (!baris.length) return;
+    const satu = baris.length === 1 ? baris[0] : null;
+    const tglLama = keTanggal(satu?.dok?.fakturDiterimaPada);
+    bukaPanel({
+      judul: "Faktur masuk", sub: satu ? `${satu.t.pembeli?.nama || "-"} · ${satu.t.spkNo}` : `${baris.length} SPK`,
+      isi: `<label class="label" for="ft-tgl">Tanggal diterima</label>
+        <input class="isian" type="date" id="ft-tgl" max="${kunciHari()}" value="${tglLama ? kunciHari(tglLama) : kunciHari()}">
+        ${baris.map(({ t, unit, dok }) => `<label class="label" for="ft-${t.id}">No. faktur${satu ? "" : ` ${aman(t.pembeli?.nama || "-")}`}
+          <span class="kunci mono">${aman(unit?.noRangka || "")}</span></label>
+          <input class="isian mono" id="ft-${t.id}" data-faktur="${t.id}" value="${aman(dok?.fakturNo || "")}" placeholder="boleh kosong">`).join("")}`,
+      oke: "Simpan",
+      async setuju(p) {
+        const tgl = p.querySelector("#ft-tgl").value;
+        if (!tgl || tgl > kunciHari()) throw new Error("Isi tanggal diterima, paling lambat hari ini.");
+        for (let i = 0; i < baris.length; i += 200) {
+          const batch = writeBatch(dbase);
+          baris.slice(i, i + 200).forEach(({ t, unit, dok }) => {
+            const ref = doc(dbase, "dokumen_kendaraan", t.id);
+            const isi = { fakturDiterimaPada: new Date(`${tgl}T12:00:00`), fakturDiterimaOlehNama: sesi.nama,
+              fakturNo: p.querySelector(`[data-faktur="${t.id}"]`).value.trim().toUpperCase() };
+            if (dok) batch.update(ref, isi);
+            else batch.set(ref, { ...dokumenBaru(t, unit, leasingDari(t.kredit?.leasingId)?.nama || ""), ...isi });
+          });
+          sertakanLog(batch, "faktur_diterima", { koleksi: "dokumen_kendaraan", docId: satu ? satu.t.id : "",
+            ringkas: `${tgl} · ${baris.slice(i, i + 200).map((x) => x.t.spkNo).join(", ")}`.slice(0, 900) });
+          await batch.commit();
+        }
+        kabar(satu ? "Faktur dicatat masuk." : `${baris.length} faktur dicatat masuk.`, "netral");
+        terpilih.clear();
+        await muat();
+      },
+    });
   }
 
   async function cetak(ids) {
@@ -191,6 +243,7 @@ export async function halamanFaktur(wadah) {
   });
   cariEl.addEventListener("input", tampil);
   tombolTerpilih.addEventListener("click", () => cetak([...terpilih]));
+  tombolTerima?.addEventListener("click", () => catatDiterima(bisaMasuk([...terpilih])));
 
   try {
     await muat();

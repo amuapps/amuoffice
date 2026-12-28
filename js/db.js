@@ -14,7 +14,7 @@ import { getAuth, EmailAuthProvider, reauthenticateWithCredential, updatePasswor
   updateEmail }
   from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 
-import { FIREBASE, MODE_UJI, ZONA } from "./config.js?v=4.1.0";
+import { FIREBASE, MODE_UJI, ZONA } from "./config.js?v=5.2.1";
 
 export const app = initializeApp(FIREBASE);
 export const auth = getAuth(app);

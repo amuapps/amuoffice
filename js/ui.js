@@ -1,6 +1,6 @@
 // ui.js — pembantu tampilan yang dipakai di seluruh aplikasi.
 
-import { ZONA } from "./config.js?v=4.1.0";
+import { ZONA } from "./config.js?v=5.2.1";
 
 // ── Uang ──────────────────────────────────────────────────────
 export function rupiah(n) {

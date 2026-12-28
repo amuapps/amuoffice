@@ -17,12 +17,12 @@
 import {
   dbase, collection, doc, runTransaction, serverTimestamp, sertakanLog,
   siapkanNomorBulanan, tandaBaru,
-} from "./db.js?v=4.1.0";
-import { sesi } from "./auth.js?v=4.1.0";
-import { SHOWROOM } from "./config.js?v=4.1.0";
-import { JENIS, namaDokumen } from "./bast.js?v=4.1.0";
-import { sudahLunas } from "./cetak.js?v=4.1.0";
-import { buatNotifikasi } from "./notifikasi.js?v=4.1.0";
+} from "./db.js?v=5.2.1";
+import { sesi } from "./auth.js?v=5.2.1";
+import { SHOWROOM } from "./config.js?v=5.2.1";
+import { JENIS, namaDokumen } from "./bast.js?v=5.2.1";
+import { sudahLunas } from "./cetak.js?v=5.2.1";
+import { buatNotifikasi } from "./notifikasi.js?v=5.2.1";
 
 export const DI_BIRO = ["belum", "diproses", "selesai"];
 export const BERKAS_DI_ADMIN = ["belum_diserahkan", "ditolak", "ditarik_kembali"];
@@ -69,7 +69,7 @@ const barisItem = (dok, dokumen) => ({
 });
 
 function pihakAdmin() {
-  return { nama: sesi.nama, sebagai: `${sesi.peran === "owner" ? "Owner" : "Admin"} ${SHOWROOM.nama}` };
+  return { nama: sesi.nama, sebagai: `${{ owner: "Owner", admin_stnk: "Admin STNK" }[sesi.peran] || "Admin"} ${SHOWROOM.nama}` };
 }
 function pihakBiro(nama) {
   return { nama: nama || "-", sebagai: "Biro Jasa" };
@@ -370,6 +370,46 @@ export async function keluarkanDokumen({ arah, baris, penerima, leasing, catatan
     return b;
   });
   return siapTampil(refBast.id, hasil);
+}
+
+// ── 6. Motor → Konsumen ─────────────────────────────────────────
+export async function serahkanMotor({ x, perlengkapan, penerima, catatan }) {
+  if (!penerima.nama) throw new Error("Isi nama penerima.");
+  if (!perlengkapan.includes("kunci")) throw new Error("Kunci belum dicentang. Motor tidak bisa diserahkan tanpa kunci.");
+  const refBast = doc(collection(dbase, "bast"));
+  const hasil = await runTransaction(dbase, async (trx) => {
+    const nomor = await siapkanNomorBulanan(trx, "bast", "BAST");
+    const sD = await trx.get(refDok(x.id)), sT = await trx.get(refSpk(x.id));
+    const d = sD.exists() ? sD.data() : {}, t = sT.exists() ? sT.data() : {};
+    if (!t.unitId || t.status === "batal") throw new Error("SPK ini batal atau belum punya unit.");
+    if (d.motorStatus === "keluar") throw new Error("Motor sudah diserahkan. Muat ulang halaman.");
+    const item = [barisItem({ ...x.dok, ...d, id: x.id }, ["motor", ...perlengkapan])];
+    const b = isiBast({ no: nomor.nomor, arah: "motor_konsumen", statusBast: "selesai", p1: pihakAdmin(), p2: penerima, item, catatan });
+    nomor.simpan();
+    const isi = { motorStatus: "keluar", motorKeluarKe: "konsumen", motorKeluarNama: penerima.nama,
+      motorKeluarPada: serverTimestamp(), motorKeluarOlehNama: sesi.nama,
+      motorKeluarBastId: refBast.id, motorKeluarBastNo: nomor.nomor };
+    if (sD.exists()) trx.update(refDok(x.id), isi); else trx.set(refDok(x.id), { ...x.dok, ...isi });
+    trx.set(refBast, b);
+    sertakanLog(trx, "bast_terbit", { koleksi: "bast", docId: refBast.id, ringkas: ringkas(nomor.nomor, item) });
+    return b;
+  });
+  return siapTampil(refBast.id, hasil);
+}
+// Motor yang sudah dibawa konsumen sebelum fitur ini ada: ditandai saja.
+export async function tandaiMotorLama(baris) {
+  cekJumlah(baris);
+  await runTransaction(dbase, async (trx) => {
+    const ada = [];
+    for (const x of baris) ada.push((await trx.get(refDok(x.id))).exists());
+    baris.forEach((x, i) => {
+      const isi = { motorStatus: "keluar", motorKeluarKe: "konsumen", motorKeluarNama: x.dok.pembeliNama,
+        motorKeluarPada: serverTimestamp(), motorKeluarOlehNama: sesi.nama, motorTanpaBast: true };
+      if (ada[i]) trx.update(refDok(x.id), isi); else trx.set(refDok(x.id), { ...x.dok, ...isi });
+    });
+    sertakanLog(trx, "motor_ditandai_diserahkan", { koleksi: "dokumen_kendaraan",
+      ringkas: baris.map((x) => x.dok.spkNo).join(", ").slice(0, 900) });
+  });
 }
 
 // ── Pembatalan & koreksi ────────────────────────────────────────

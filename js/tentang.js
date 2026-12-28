@@ -3,11 +3,61 @@
 // git log atau semacamnya — ini aplikasi sederhana tanpa proses
 // build/CI, jadi cukup ditulis tangan di sini).
 
-import { sesi } from "./auth.js?v=4.1.0";
-import { VERSI } from "./config.js?v=4.1.0";
-import { aman } from "./ui.js?v=4.1.0";
+import { sesi } from "./auth.js?v=5.2.1";
+import { VERSI } from "./config.js?v=5.2.1";
+import { aman } from "./ui.js?v=5.2.1";
 
 const RIWAYAT = [
+  {
+    versi: "5.2.1", tanggal: "Desember 2026",
+    judul: "Perbaikan Bug Pembayaran",
+    butir: [
+      "SPK cash bayar penuh yang kuitansinya belum terbit tidak lagi dianggap lunas, jadi bisa dibatalkan dan tidak ikut laba lunas.",
+      "Menghapus pelunasan yang salah catat mengembalikan status unit dari Terjual ke Dipesan.",
+      "Koreksi pembayaran campuran tunai dan transfer dibagi benar ke tiap akun, tidak semuanya ke kas tunai.",
+      "Mengubah diskon SPK berbayar campuran tidak lagi mengubah DP jadi harga penuh, dan kolom jumlah transfer ikut menghitung total.",
+      "Mengganti cara bayar atau rekening lewat Ubah setelah kuitansi terbit ikut memindahkan uangnya di Buku Kas.",
+      "Mengubah atau menghapus SPK ditolak kalau pembayarannya baru saja berubah di perangkat lain, supaya tidak saling menimpa.",
+      "Piutang, detail SPK, dan Report Excel hanya menghitung uang yang kuitansinya sudah terbit.",
+      "Rincian dokumen menampilkan BAST penyerahan motor.",
+    ],
+  },
+  {
+    versi: "5.2.0", tanggal: "Desember 2026",
+    judul: "Peran Baru: Admin STNK",
+    butir: [
+      "Peran Admin STNK: mencatat faktur masuk, mengirim berkas ke Biro Jasa, menerima STNK/plat/BPKB dari biro, menyerahkan STNK dan BPKB cash ke konsumen, dan BPKB kredit ke leasing.",
+      "Faktur masuk bisa dicatat banyak SPK sekaligus, dan bisa dibetulkan kalau salah isi.",
+      "Tombol serah terima ikut hilang kalau wewenangnya dicabut lewat Panel Akses.",
+      "Wajib Publish ulang firestore.rules.",
+    ],
+  },
+  {
+    versi: "5.1.0", tanggal: "Desember 2026",
+    judul: "Penyerahan ke Konsumen Terpisah, Uang SPK Batal Otomatis",
+    butir: [
+      "Menu baru Penyerahan ke Konsumen: motor, STNK, plat, dan BPKB cash. Tidak lagi di menu Biro Jasa.",
+      "SPK batal: uang yang sudah diterima otomatis tercatat keluar di Buku Kas dari akun tempat uang itu diterima. Superadmin bisa mengurangi jumlahnya kalau ada yang hangus.",
+      "Uang muka hangus masuk hitungan laba bersih di Laporan Bulanan.",
+    ],
+  },
+  {
+    versi: "5.0.0", tanggal: "Desember 2026",
+    judul: "Buku Kas, Laba Superadmin, Laporan Bulanan, Stok & Harga, Wewenang per Peran",
+    butir: [
+      "Menu baru Buku Kas (Admin dan Superadmin): saldo kas tunai dan tiap rekening di Master Rekening, uang masuk/keluar, pindah kas, dan hitung kas tunai harian. Mulai 1 Januari 2027.",
+      "Setiap pembayaran SPK mencatat diterima ke mana (tunai atau rekening) dan otomatis masuk buku kas. Cashback, fee agen, dan biaya Biro Jasa otomatis tercatat sebagai uang keluar.",
+      "Dashboard menampilkan laba untuk Superadmin: SPK lunas dan belum lunas, per bulan, per tipe, dan per SPK.",
+      "Menu baru Laporan Bulanan: penjualan, laba bersih (Superadmin), piutang, stok, kas, dan Biro Jasa dalam satu halaman yang bisa dicetak.",
+      "Menu baru Stok & Harga: umur stok, kartu stok per unit dan per tipe, stok opname, dan riwayat perubahan harga.",
+      "BAST serah terima motor ke konsumen lengkap dengan kunci, helm, toolkit, dan buku servis. Pengajuan Faktur punya status diterima.",
+      "Menu baru Biaya Biro Jasa: isi biaya per SPK dan bayar banyak SPK sekaligus.",
+      "Panel Akses mengatur wewenang per tindakan untuk tiap peran, dijaga juga di server.",
+      "Keluar otomatis setelah 1 jam tanpa aktivitas (sebelumnya 10 menit). Layar masuk berganti suasana mengikuti bulan dan hari besar.",
+      "Panduan Penggunaan ada di menu Bantuan, isinya sesuai peran yang masuk.",
+      "KEAMANAN: Sales tidak lagi bisa mengubah data pembayaran SPK di server. Wajib Publish ulang firestore.rules.",
+    ],
+  },
   {
     versi: "4.1.0", tanggal: "Desember 2026",
     judul: "Harga Modal Khusus Superadmin, Profil Perusahaan, BPKB Lebih Ketat",

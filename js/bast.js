@@ -1,23 +1,29 @@
 // bast.js — bentuk & tampilan BAST (Berita Acara Serah Terima).
 //
-// Satu bentuk dipakai untuk keempat arah serah terima:
+// Satu bentuk dipakai untuk kelima arah serah terima:
 //   admin_biro      berkas (KTP, faktur, dst)   Admin → Biro Jasa
 //   biro_admin      STNK / plat / BPKB          Biro Jasa → Admin
 //   admin_konsumen  STNK / plat / BPKB (cash)   Admin → Konsumen
 //   admin_leasing   BPKB (kredit)               Admin → Leasing
+//   motor_konsumen  motor & perlengkapannya     Showroom → Konsumen
 //
 // File ini hanya MENAMPILKAN. Penerbitan dan perubahan status ada di
 // serah.js, supaya nomor & status dokumen selalu berubah bersamaan.
 
-import { SHOWROOM, ZONA } from "./config.js?v=4.1.0";
-import { aman, keTanggal, tanggal, tanggalJam } from "./ui.js?v=4.1.0";
+import { SHOWROOM, ZONA } from "./config.js?v=5.2.1";
+import { aman, keTanggal, tanggal, tanggalJam } from "./ui.js?v=5.2.1";
 
 export const JENIS = [["stnk", "STNK"], ["plat", "Plat (kaleng)"], ["bpkb", "BPKB"]];
 export const BERKAS = [
   ["ktp", "KTP pembeli"], ["faktur", "Faktur kendaraan"],
   ["cekfisik", "Hasil cek fisik"], ["kuasa", "Surat kuasa"],
 ];
-const NAMA = Object.fromEntries([...JENIS, ...BERKAS]);
+// Yang ikut diserahkan bersama motornya.
+export const PERLENGKAPAN = [
+  ["kunci", "Kunci utama dan cadangan"], ["helm", "Helm"], ["toolkit", "Toolkit"],
+  ["buku", "Buku servis dan garansi"], ["manual", "Buku panduan pemilik"],
+];
+const NAMA = Object.fromEntries([...JENIS, ...BERKAS, ["motor", "Sepeda motor"], ...PERLENGKAPAN]);
 export const namaDokumen = (k) => NAMA[k] || k;
 
 export const ARAH = {
@@ -25,6 +31,7 @@ export const ARAH = {
   biro_admin: { label: "Biro Jasa → Admin", judul: "DOKUMEN JADI DARI BIRO JASA" },
   admin_konsumen: { label: "Admin → Konsumen", judul: "DOKUMEN KENDARAAN KE KONSUMEN" },
   admin_leasing: { label: "Admin → Leasing", judul: "BPKB KE LEASING" },
+  motor_konsumen: { label: "Motor → Konsumen", judul: "SEPEDA MOTOR KE KONSUMEN" },
 };
 export const STATUS_BAST = {
   menunggu: { label: "Menunggu diterima", warna: "booked" },
@@ -64,6 +71,8 @@ const CSS = `
   .ttd .ruang { height: 68px; }
   .ttd .nama { border-top: 1px solid #000; padding-top: 3px; font-weight: 600; }
   .setuju { font-size: 10.5px; margin-top: 16px; border-top: 1px solid #999; padding-top: 6px; }
+  .k { text-align: right; white-space: nowrap; }
+  h2 { font-size: 13px; margin: 16px 0 4px; break-after: avoid; }
   .cap { border: 2px solid #000; text-align: center; font-weight: 700; padding: 5px;
     margin: 0 0 10px; }
 `;
@@ -86,11 +95,19 @@ const daftarDok = (i) => (i.dokumen || []).map((k) => {
 const namaStnk = (i) => i.namaStnk && i.namaStnk !== i.pembeliNama
   ? `<br>Pemakai: ${aman(i.namaStnk)}` : "";
 
+export function kopCetak(judul, sub, bungkus = false) {
+  const kop = [SHOWROOM.alamat, SHOWROOM.kota, SHOWROOM.telepon].filter(Boolean).join(" · ");
+  return `<div class="kop"><img src="${location.origin}${location.pathname.replace(/[^/]*$/, "")}logo.png"
+      alt="" onerror="this.remove()"><div><b>${aman(SHOWROOM.nama)}</b>${
+      kop ? `<span>${aman(kop)}</span>` : ""}</div></div>
+    <h1>${aman(judul)}</h1><p class="sub">${aman(sub || "")}</p>${bungkus ? "<br>" : ""}`;
+}
+
 export function htmlBast(b) {
   const arah = ARAH[b.arah] || { judul: "" };
   const item = b.item || [];
   const satu = item.length === 1 ? item[0] : null;
-  const kop = [SHOWROOM.alamat, SHOWROOM.kota, SHOWROOM.telepon].filter(Boolean).join(" · ");
+  const motor = b.arah === "motor_konsumen";
   const th = (l, v, kode) => `<tr><th>${l}</th><td class="${kode ? "kode" : ""}">${v || "-"}</td></tr>`;
   const isi = satu ? `
     <table class="rinci">
@@ -130,15 +147,10 @@ export function htmlBast(b) {
 
   return `<!DOCTYPE html><html lang="id"><head><meta charset="utf-8">
     <title>${aman((b.noBast || "BAST").replace(/\//g, "-"))}</title><style>${CSS}</style></head><body>
-    <div class="kop"><img src="${location.origin}${location.pathname.replace(/[^/]*$/, "")}logo.png"
-      alt="" onerror="this.remove()"><div><b>${aman(SHOWROOM.nama)}</b>${
-      kop ? `<span>${aman(kop)}</span>` : ""}</div></div>
-    <h1>BERITA ACARA SERAH TERIMA</h1>
-    <p class="sub">${arah.judul}</p>
+    ${kopCetak("BERITA ACARA SERAH TERIMA", arah.judul)}
     <p class="no">No. <span class="kode">${aman(b.noBast || "(data sebelum v4, tanpa nomor)")}</span></p>
     ${cap ? `<p class="cap">${cap}</p>` : ""}
-    <p>Pada hari ini, ${hariTanggal(b.dibuatPada)}, telah dilakukan serah terima dokumen
-      kendaraan dari Pihak Pertama kepada Pihak Kedua sebagai berikut:</p>
+    <p>Pada hari ini, ${hariTanggal(b.dibuatPada)}, telah dilakukan serah terima ${motor ? "sepeda motor" : "dokumen kendaraan"} dari Pihak Pertama kepada Pihak Kedua sebagai berikut:</p>
     <div class="pihak">
       ${pihak("Pihak Pertama (menyerahkan)", b.pihak1Nama, b.pihak1Sebagai)}
       ${pihak("Pihak Kedua (menerima)", b.pihak2Nama, b.pihak2Sebagai,
@@ -147,7 +159,9 @@ export function htmlBast(b) {
     ${isi}
     ${b.catatan ? `<p><b>Catatan:</b> ${aman(b.catatan)}</p>` : ""}
     ${b.catatanTerima ? `<p><b>Catatan penerima:</b> ${aman(b.catatanTerima)}</p>` : ""}
-    <p>Sejak berita acara ini disetujui, tanggung jawab atas dokumen tersebut berpindah
+    ${motor ? `<p>Pihak Kedua telah memeriksa kendaraan di atas dan menerimanya dalam keadaan baik,
+      lengkap dengan perlengkapan yang tercantum.</p>` : ""}
+    <p>Sejak berita acara ini disetujui, tanggung jawab atas ${motor ? "kendaraan" : "dokumen"} tersebut berpindah
       kepada Pihak Kedua.</p>
     <section class="ttd">
       <div>Pihak Pertama<div class="ruang"></div><div class="nama">${aman(b.pihak1Nama || "")}</div></div>
@@ -160,20 +174,27 @@ export function htmlBast(b) {
 // Pratinjau di dalam aplikasi (bukan tab baru), jadi tidak pernah
 // diblokir pemblokir pop-up walau muncul setelah proses simpan.
 export function tampilBast(b) {
+  tampilLayar(b.noBast || "BAST", `${(ARAH[b.arah] || {}).label || ""} · ${tanggal(b.dibuatPada)}`, htmlBast(b));
+}
+// Laporan & buku kas: isi saja, kepala HTML dan gayanya sama dengan BAST.
+export function tampilDokumen({ judul, sub = "", html }) {
+  tampilLayar(judul, sub, `<!DOCTYPE html><html lang="id"><head><meta charset="utf-8">
+    <title>${aman(judul)}</title><style>${CSS}</style></head><body>${html}</body></html>`);
+}
+function tampilLayar(judul, sub, html) {
   document.querySelector(".bast-layar")?.remove();
   const el = document.createElement("div");
   el.className = "bast-layar";
   el.innerHTML = `
     <div class="bast-bilah">
-      <div><b>${aman(b.noBast || "BAST")}</b>
-        <span>${aman((ARAH[b.arah] || {}).label || "")} · ${tanggal(b.dibuatPada)}</span></div>
+      <div><b>${aman(judul)}</b><span>${aman(sub)}</span></div>
       <button type="button" class="tombol" data-tutup>Tutup</button>
       <button type="button" class="tombol tombol--isi" data-cetak>Cetak / simpan PDF</button>
     </div>
-    <iframe title="Pratinjau BAST"></iframe>`;
+    <iframe title="Pratinjau cetak"></iframe>`;
   document.body.appendChild(el);
   const bingkai = el.querySelector("iframe");
-  bingkai.srcdoc = htmlBast(b);
+  bingkai.srcdoc = html;
   function tutup() {
     document.removeEventListener("keydown", papan);
     el.remove();

@@ -1,20 +1,23 @@
 // laporan.js — daftar semua SPK (dengan hitungannya) dan ringkasan
 // stok per rentang tanggal. Dari sini juga bisa cetak ulang SPK.
 
-import { dbase, collection, getDocs, query, where, orderBy, limit, doc, getDoc, updateDoc, deleteDoc, writeBatch, catat }
-  from "./db.js?v=4.1.0";
-import { rupiah, aman, tanggal, namaTampilan, kabar, kunciHari, awalBulan } from "./ui.js?v=4.1.0";
+import { runTransaction } from "./db.js?v=5.2.1";
+import { dbase, collection, getDocs, query, where, orderBy, limit, doc, getDoc, updateDoc, deleteDoc, writeBatch, catat, sertakanLog }
+  from "./db.js?v=5.2.1";
+import { rupiah, aman, tanggal, namaTampilan, kabar, kunciHari, awalBulan } from "./ui.js?v=5.2.1";
 import { cetakSpk, mintaCetakKuitansi, labelTombolKuitansi, sudahLunas,
-  cetakUlangKuitansiTerakhir, hitungTotalDibayar, cetakTagihanLeasing,
+  cetakUlangKuitansiTerakhir, uangDiterima, cetakTagihanLeasing,
   cetakTagihanLeasingBatch, unduhExcel, unduhPdf, hargaEfektif,
-  cetakKoreksiRiwayatBayar } from "./cetak.js?v=4.1.0";
-import { pasangEditPelangganSpk, mintaBatalkanSpk } from "./spk.js?v=4.1.0";
-import { lepasUnitPermanen } from "./stok.js?v=4.1.0";
-import { bolehAkses, sesi, konfirmasiPassword } from "./auth.js?v=4.1.0";
-import { konfirmasi, tanya } from "./dialog.js?v=4.1.0";
-import { muatRiwayatDokumen, htmlRiwayatDokumen } from "./log.js?v=4.1.0";
-import { muatLeasing, leasingDari } from "./leasing.js?v=4.1.0";
-import { muatRekening, rekeningDari } from "./rekening.js?v=4.1.0";
+  cetakKoreksiRiwayatBayar } from "./cetak.js?v=5.2.1";
+import { pasangEditPelangganSpk, mintaBatalkanSpk } from "./spk.js?v=5.2.1";
+import { lepasUnitPermanen } from "./stok.js?v=5.2.1";
+import { denganKas, kasKoreksiRiwayat, pastikanSegar } from "./kasdata.js?v=5.2.1";
+import { panelBayarKeluar } from "./bayar.js?v=5.2.1";
+import { bolehAkses, sesi, konfirmasiPassword } from "./auth.js?v=5.2.1";
+import { konfirmasi, tanya } from "./dialog.js?v=5.2.1";
+import { muatRiwayatDokumen, htmlRiwayatDokumen } from "./log.js?v=5.2.1";
+import { muatLeasing, leasingDari } from "./leasing.js?v=5.2.1";
+import { muatRekening, rekeningDari } from "./rekening.js?v=5.2.1";
 
 // Report (unduh Excel/PDF) hanya boleh diakses Owner.
 function laporanKhususOwner() {
@@ -104,7 +107,7 @@ function baris(t) {
           </select>` : ""}
         <button class="tombol tombol--kecil" data-ubah="${t.id}">Ubah</button>
         <button class="tombol tombol--kecil" data-batalkan="${t.id}">Batalkan</button>
-        ${owner ? `<button class="tombol tombol--kecil"
+        ${owner || bolehAkses("cetak.dokumen") ? `<button class="tombol tombol--kecil"
           data-detail="${t.id}">Detail</button>` : ""}
       `}
     </td>
@@ -143,7 +146,7 @@ async function renderDetail(t) {
     rekeningTampil = r ? `${aman(r.bank)} ${aman(r.nomor)} a.n ${aman(r.atasNama)}` : "-";
   }
 
-  const totalDibayar = hitungTotalDibayar(t);
+  const totalDibayar = uangDiterima(t);
   const sisa = Math.max(hargaEfektif(t) - totalDibayar, 0);
   const caraBayarTampil = (t.caraBayar || []).map((c) => LABEL_CARA_BAYAR[c] || c).join(", ") || "-";
 
@@ -199,7 +202,6 @@ async function renderDetail(t) {
       <p class="d-judul">Tandai Cashback</p>
       <button class="tombol tombol--kecil" data-tandai-cashback="${t.id}">
         Tandai Sudah Dibayar</button>
-      <div data-wadah-bayar-cashback="${t.id}"></div>
     </div>` : ""}
     ${riwayat.length ? `<div class="d-kolom" style="flex-basis:100%">
       <p class="d-judul">Riwayat Pembayaran</p>
@@ -207,13 +209,14 @@ async function renderDetail(t) {
         <span class="d-label">${aman(r.keterangan)} · ${r.tanggal ? tanggal(r.tanggal) : "-"}
           ${i === 0 ? ` <span class="kunci">koreksi lewat "Ubah"</span>` : ""}</span>
         <span class="d-isi">${rupiah(r.jumlah)} (${aman(r.kuitansiNo || "-")},
-          dari ${aman(r.sumberNama || "-")})
+          dari ${aman(r.sumberNama || "-")}${r.akun?.length ? `, ke ${aman(r.akun.map((a) => a.nama).join(" + "))}` : ""})
           ${owner && i > 0 ? `<button class="tombol tombol--kecil tombol--gelap"
             style="margin-left:6px;padding:2px 8px;min-height:auto"
             data-hapus-entri="${t.id}" data-entri-idx="${i}">Hapus</button>` : ""}
         </span>
       </div>`).join("")}
-      <p class="petunjuk" style="margin-top:6px">Hapus entri dipakai kalau ada
+      ${owner ? "" : `<p class="petunjuk" style="margin-top:6px">Salah catat pembayaran? Minta Superadmin mengoreksinya.</p>`}
+      <p class="petunjuk" style="margin-top:6px" ${owner ? "" : "hidden"}>Hapus entri dipakai kalau ada
         pembayaran yang salah/tidak seharusnya tercatat (mis. salah ketik,
         dicatat dua kali) — TIDAK menarik kembali kertas kuitansi yang sudah
         di tangan konsumen, cuma mengoreksi catatan di sistem. Total & status
@@ -284,6 +287,8 @@ async function mintaHapusSpkPermanen(t, muatUlang) {
   }
 
   try {
+    // Cek dulu sebelum menyentuh unit dan kuitansinya.
+    await runTransaction(dbase, (trx) => pastikanSegar(trx, t));
     if (t.unitId) {
       try { await lepasUnitPermanen(t.unitId); } catch { /* unit mungkin sudah tidak ada, lanjutkan */ }
     }
@@ -297,11 +302,14 @@ async function mintaHapusSpkPermanen(t, muatUlang) {
     await Promise.all(kodeSemua.map((kode) =>
       deleteDoc(doc(dbase, "kuitansi_publik", kode)).catch(() => { /* abaikan kalau tidak ada */ })));
 
-    await catat("spk_dihapus_permanen", {
-      koleksi: "transaksi", docId: t.id,
-      ringkas: `${t.spkNo} · ${aman(t.pembeli?.nama || "-")} · Alasan: ${alasan.trim()}`,
+    await denganKas(async (trx, kas) => {
+      trx.delete(doc(dbase, "transaksi", t.id));
+      kasKoreksiRiwayat(kas, t, t.riwayatBayar, [], `SPK dihapus: ${alasan.trim()}`);
+      sertakanLog(trx, "spk_dihapus_permanen", {
+        koleksi: "transaksi", docId: t.id,
+        ringkas: `${t.spkNo} · ${t.pembeli?.nama || "-"} · Alasan: ${alasan.trim()}`,
+      });
     });
-    await deleteDoc(doc(dbase, "transaksi", t.id));
     // Baris Biro Jasa & Dokumen-nya ikut dihapus supaya tidak yatim.
     try { await deleteDoc(doc(dbase, "dokumen_kendaraan", t.id)); } catch { /* memang belum ada */ }
 
@@ -312,59 +320,17 @@ async function mintaHapusSpkPermanen(t, muatUlang) {
   }
 }
 
-// Form "Tandai Cashback Sudah Dibayar" — polanya sama persis dengan
-// Bayar Fee Agen (tanggal, via bank, catatan) supaya konsisten.
-function formBayarCashback(id) {
-  return `<form id="form-bayar-cb-${id}" class="form" style="margin-top:8px">
-    <label class="label label--gelap" for="bc-tanggal-${id}">Tanggal dibayar</label>
-    <input class="isian isian--terang" id="bc-tanggal-${id}" type="date"
-           value="${kunciHari()}">
-    <label class="label label--gelap" for="bc-bank-${id}">Via Bank</label>
-    <input class="isian isian--terang" id="bc-bank-${id}" placeholder="mis. Transfer BCA">
-    <label class="label label--gelap" for="bc-catatan-${id}">Catatan (opsional)</label>
-    <input class="isian isian--terang" id="bc-catatan-${id}" placeholder="No. referensi transfer, dsb.">
-    <div class="aksi">
-      <button class="tombol tombol--kecil tombol--isi" type="submit">Simpan</button>
-      <button class="tombol tombol--sunyi tombol--gelap" type="button"
-              id="batal-bayar-cb-${id}">Batal</button>
-    </div>
-  </form>`;
-}
-
 function pasangWiringCashback(target, t, muatUlangDetail) {
-  const tombolTandai = target.querySelector(`[data-tandai-cashback="${t.id}"]`);
-  if (!tombolTandai) return;
-  const wadahForm = target.querySelector(`[data-wadah-bayar-cashback="${t.id}"]`);
-  tombolTandai.addEventListener("click", () => {
-    wadahForm.innerHTML = formBayarCashback(t.id);
-    wadahForm.querySelector(`#batal-bayar-cb-${t.id}`)
-      .addEventListener("click", () => (wadahForm.innerHTML = ""));
-    wadahForm.querySelector(`#form-bayar-cb-${t.id}`).addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const tgl = wadahForm.querySelector(`#bc-tanggal-${t.id}`).value;
-      const bank = wadahForm.querySelector(`#bc-bank-${t.id}`).value.trim();
-      const catatan = wadahForm.querySelector(`#bc-catatan-${t.id}`).value.trim();
-      if (!tgl || !bank) {
-        kabar("Tanggal dan Bank wajib diisi.", "rem");
-        return;
-      }
-      try {
-        await updateDoc(doc(dbase, "transaksi", t.id), {
-          cashbackDibayarStatus: "sudah_dibayar",
-          cashbackTanggalBayar: tgl,
-          cashbackBank: bank,
-          cashbackCatatan: catatan,
-        });
-        await catat("cashback_dibayar", {
-          koleksi: "transaksi", docId: t.id, ringkas: `${bank} · ${tgl}`,
-        });
-        kabar("Cashback ditandai sudah dibayar.", "netral");
-        await muatUlangDetail();
-      } catch (err) {
-        kabar("Gagal menyimpan: " + err.message, "rem");
-      }
-    });
-  });
+  target.querySelector(`[data-tandai-cashback="${t.id}"]`)?.addEventListener("click", () =>
+    panelBayarKeluar({
+      judul: "Bayar cashback", sub: `${t.pembeli?.nama || "-"} · ${t.spkNo}`,
+      jumlah: t.cashbackDisetujui || 0, kategori: "Cashback konsumen", sumber: "cashback",
+      refIds: [t.id], refNo: t.spkNo, pihak: t.pembeli?.nama || "", aksi: "cashback_dibayar",
+      tulis: (trx, i) => trx.update(doc(dbase, "transaksi", t.id), {
+        cashbackDibayarStatus: "sudah_dibayar", cashbackTanggalBayar: i.tanggal,
+        cashbackBank: i.akun.nama, cashbackCatatan: i.catatan }),
+      selesai: muatUlangDetail,
+    }));
 }
 
 // Hapus SATU entri dari riwayatBayar — buat kasus pembayaran yang
@@ -428,11 +394,21 @@ function pasangWiringHapusEntri(target, t, muatUlangDetail) {
           alasan: alasan.trim(), olehUid: sesi.uid, olehNama: sesi.nama,
           pada: new Date(),
         };
-        await updateDoc(doc(dbase, "transaksi", t.id), {
-          riwayatBayar: riwayatBaru,
-          totalDibayar: totalBaru,
-          statusBayar: statusBaru,
-          riwayatKoreksi: [...(Array.isArray(t.riwayatKoreksi) ? t.riwayatKoreksi : []), catatanKoreksi],
+        await denganKas(async (trx, kas) => {
+          await pastikanSegar(trx, t);
+          const refUnit = t.unitId ? doc(dbase, "units", t.unitId) : null;
+          const unit = refUnit ? await trx.get(refUnit) : null;
+          // Tidak lagi lunas: unitnya kembali Dipesan, bukan Terjual.
+          if (statusBaru !== "lunas" && unit?.exists() && unit.data().status === "terjual") {
+            trx.update(refUnit, { status: "booked" });
+          }
+          trx.update(doc(dbase, "transaksi", t.id), {
+            riwayatBayar: riwayatBaru,
+            totalDibayar: totalBaru,
+            statusBayar: statusBaru,
+            riwayatKoreksi: [...(Array.isArray(t.riwayatKoreksi) ? t.riwayatKoreksi : []), catatanKoreksi],
+          });
+          kasKoreksiRiwayat(kas, t, riwayat, riwayatBaru, alasan.trim());
         });
         // Perbarui juga obyek t di memori (dipakai dataTampil & saat
         // render ulang panel ini) — supaya tidak perlu muat ulang

@@ -3,10 +3,10 @@
 // Diisi Superadmin; disimpan di /pengaturan/perusahaan. Nama badan hukum
 // tetap di config.js karena ikut di syarat SPK dan watermark.
 
-import { dbase, doc, getDoc, setDoc, serverTimestamp, catat } from "./db.js?v=4.1.0";
-import { sesi } from "./auth.js?v=4.1.0";
-import { SHOWROOM } from "./config.js?v=4.1.0";
-import { aman, kabar } from "./ui.js?v=4.1.0";
+import { dbase, doc, getDoc, setDoc, serverTimestamp, catat } from "./db.js?v=5.2.1";
+import { sesi } from "./auth.js?v=5.2.1";
+import { SHOWROOM } from "./config.js?v=5.2.1";
+import { aman, kabar } from "./ui.js?v=5.2.1";
 
 const KOLOM = ["alamat", "kota", "telepon", "npwp"];
 

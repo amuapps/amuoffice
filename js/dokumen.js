@@ -7,20 +7,21 @@
 
 import {
   dbase, collection, doc, getDoc, getDocs, query, where, orderBy, limit, writeBatch,
-} from "./db.js?v=4.1.0";
-import { sesi, bolehAkses } from "./auth.js?v=4.1.0";
-import { aman, tanggal, kabar, kunciHari, keTanggal, pasangHurufBesar } from "./ui.js?v=4.1.0";
-import { tanya } from "./dialog.js?v=4.1.0";
-import { bukaPanel } from "./panel.js?v=4.1.0";
-import { muatBiro, biroAktif, biroDari } from "./biro.js?v=4.1.0";
-import { muatLeasing, leasingDari } from "./leasing.js?v=4.1.0";
-import { sudahLunas } from "./cetak.js?v=4.1.0";
-import { muatRiwayatDokumen, htmlRiwayatDokumen } from "./log.js?v=4.1.0";
-import { JENIS, BERKAS, ARAH, STATUS_BAST, namaDokumen, tampilBast } from "./bast.js?v=4.1.0";
+} from "./db.js?v=5.2.1";
+import { sesi, bolehAkses } from "./auth.js?v=5.2.1";
+import { aman, tanggal, kabar, kunciHari, keTanggal, pasangHurufBesar } from "./ui.js?v=5.2.1";
+import { tanya, konfirmasi } from "./dialog.js?v=5.2.1";
+import { bukaPanel } from "./panel.js?v=5.2.1";
+import { muatBiro, biroAktif, biroDari } from "./biro.js?v=5.2.1";
+import { muatLeasing, leasingDari } from "./leasing.js?v=5.2.1";
+import { sudahLunas } from "./cetak.js?v=5.2.1";
+import { muatRiwayatDokumen, htmlRiwayatDokumen } from "./log.js?v=5.2.1";
+import { JENIS, BERKAS, ARAH, STATUS_BAST, PERLENGKAPAN, namaDokumen, tampilBast } from "./bast.js?v=5.2.1";
 import {
   DI_BIRO, BERKAS_DI_ADMIN, identitas, dokumenBaru, isKredit, serahkanBerkas, serahkanDokumen,
   terimaBast, batalkanBast, keluarkanDokumen, tarikBerkas, kembalikanKeBiro, simpanProgres,
-} from "./serah.js?v=4.1.0";
+  serahkanMotor, tandaiMotorLama,
+} from "./serah.js?v=5.2.1";
 
 const st = (dok, k) => dok[`${k}Status`] || "belum";
 const PER_HALAMAN = 60;
@@ -62,6 +63,7 @@ export function tahapAdmin({ t, dok }) {
     if (s.includes("diserahkan")) h.add("terima"); // BAST-nya tetap harus dituntaskan
     return h;
   }
+  if (t?.unitId && t.kuitansiTercetak && dok.motorStatus !== "keluar") h.add("motor");
   const belumJadi = s.some((x) => DI_BIRO.includes(x));
   if (BERKAS_DI_ADMIN.includes(dok.berkasStatus)) { if (belumJadi) h.add("siap"); }
   else if (belumJadi) h.add("biro");
@@ -90,10 +92,27 @@ const TAHAP_ADMIN = [
   ["siap", "Siap ke biro", "Belum ada berkas yang perlu diserahkan ke Biro Jasa."],
   ["biro", "Di Biro Jasa", "Tidak ada berkas yang sedang diurus Biro Jasa."],
   ["terima", "Perlu disetujui", "Tidak ada BAST dari Biro Jasa yang menunggu persetujuan."],
-  ["konsumen", "Siap ke konsumen", "Tidak ada STNK, plat, atau BPKB yang menunggu diambil konsumen."],
   ["leasing", "BPKB ke leasing", "Tidak ada BPKB kredit yang menunggu diserahkan ke leasing."],
   ["selesai", "Selesai", "Belum ada SPK yang seluruh dokumennya sudah diserahkan."],
 ];
+// Halaman "Penyerahan ke Konsumen": motor dan dokumen, tidak lewat biro.
+const TAHAP_KONSUMEN = [
+  ["motor", "Motor", "Tidak ada motor yang menunggu diserahkan ke konsumen."],
+  ["konsumen", "STNK, plat, BPKB", "Tidak ada STNK, plat, atau BPKB yang menunggu diambil konsumen."],
+  ["beres", "Sudah diserahkan", "Belum ada motor yang diserahkan."],
+];
+function tahapKonsumen(x) {
+  const h = tahapAdmin(x);
+  // Admin STNK tidak mengurus motor: selesainya dilihat dari STNK.
+  if (!bolehAkses("motor.serah")) {
+    if (x.t?.status !== "batal" && st(x.dok, "stnk") === "keluar" && !h.has("konsumen")) h.add("beres");
+    h.delete("motor"); h.delete("batal");
+    return h;
+  }
+  if (x.t?.status !== "batal" && x.dok.motorStatus === "keluar" && !h.has("konsumen")) h.add("beres");
+  h.delete("batal");
+  return h;
+}
 const TAHAP_BIRO = [
   ["masuk", "Berkas masuk", "Tidak ada berkas baru yang perlu disetujui."],
   ["kerja", "Sedang dikerjakan", "Tidak ada berkas yang sedang dikerjakan."],
@@ -220,21 +239,25 @@ const tercentang = (el, nama) =>
   [...el.querySelectorAll(`input[name="${nama}"]:checked`)].map((x) => x.value);
 
 // ── Halaman ─────────────────────────────────────────────────────
-export async function halamanDokumen(wadah) {
+export const halamanPenyerahan = (wadah) => halamanDokumen(wadah, true);
+
+export async function halamanDokumen(wadah, keKonsumen = false) {
   const biroSaya = sesi.peran === "biro_jasa";
-  const TAHAP = biroSaya ? TAHAP_BIRO : TAHAP_ADMIN;
-  const tahapDari = biroSaya ? tahapBiro : tahapAdmin;
+  const TAHAP = biroSaya ? TAHAP_BIRO : keKonsumen
+    ? TAHAP_KONSUMEN.filter(([k]) => k !== "motor" || bolehAkses("motor.serah")) : TAHAP_ADMIN;
+  const bisaSerah = biroSaya || bolehAkses("dokumen.serah");
+  const tahapDari = biroSaya ? tahapBiro : keKonsumen ? tahapKonsumen : tahapAdmin;
 
   wadah.innerHTML = `<section class="lembar dok-hal">
     <div class="lembar-atas">
-      <h2 class="judul">${biroSaya ? "Berkas Saya" : "Biro Jasa & Dokumen"}</h2>
+      <h2 class="judul">${biroSaya ? "Berkas Saya" : keKonsumen ? "Penyerahan ke Konsumen" : "Biro Jasa & Dokumen"}</h2>
       <button class="tombol tombol--kecil" type="button" id="d-arsip">Arsip BAST</button>
     </div>
     <div class="tahap-baris" id="d-tahap" role="tablist"></div>
     <div class="alat-baris">
       <input class="isian" id="d-cari" type="search" aria-label="Cari"
         placeholder="Cari nama, No. SPK, rangka, polisi, atau BPKB">
-      ${biroSaya ? "" : `<select class="isian" id="d-biro" aria-label="Saring Biro Jasa">
+      ${biroSaya || keKonsumen ? "" : `<select class="isian" id="d-biro" aria-label="Saring Biro Jasa">
         <option value="">Semua biro</option></select>`}
     </div>
     <div id="d-daftar"><p class="hampa">Memuat…</p></div>
@@ -267,10 +290,11 @@ export async function halamanDokumen(wadah) {
       saringBiroEl.hidden = peta.size < 2;
     }
     const isi = (k) => semua.some((x) => tahapDari(x).has(k));
-    if (tahapDiminta) { tahap = tahapDiminta; tahapDiminta = null; }
+    if (tahapDiminta) { if (tahapDiminta === "batal" || TAHAP.some(([k]) => k === tahapDiminta)) tahap = tahapDiminta; tahapDiminta = null; }
     if (!tahap) {
-      const urutan = biroSaya ? ["masuk", "kerja", "kirim"] : ["terima", "siap", "konsumen", "leasing", "biro"];
-      tahap = urutan.find(isi) || urutan[0];
+      const urutan = biroSaya ? ["masuk", "kerja", "kirim"] : keKonsumen ? ["motor", "konsumen"] : ["terima", "siap", "leasing", "biro"];
+      const ada = urutan.filter((k) => TAHAP.some(([x]) => x === k));
+      tahap = ada.find(isi) || ada[0];
     }
     gambar();
   }
@@ -343,6 +367,7 @@ export async function halamanDokumen(wadah) {
 
   // Tombol utama per baris, sesuai tahap yang sedang dibuka.
   const AKSI = {
+    motor: ["Serahkan motor", (x) => (x.length > 1 ? aksiMotorLama(x) : panelMotor(x[0]))],
     siap: ["Serahkan ke biro", (x) => panelBerkas(x)],
     biro: ["Catat progres", (x) => panelProgres(x[0])],
     konsumen: ["Serahkan ke konsumen", (x) => panelKonsumen(x[0])],
@@ -350,34 +375,36 @@ export async function halamanDokumen(wadah) {
     batal: ["Tarik berkas", (x) => aksiTarik(x[0])],
     kerja: ["Serahkan ke admin", (x) => panelDokumenJadi(x)],
   };
-  const BISA_BANYAK = biroSaya ? ["kerja"] : ["siap", "leasing", "biro"];
+  const BISA_BANYAK = biroSaya ? ["kerja"] : ["siap", "leasing", "biro", "motor"];
 
   function barisSpk(x) {
     const { t, dok } = x;
     const indent = !biroSaya && tahap === "siap" && !t.unitId;
     const hari = hariDiBiro(dok);
     const tanda = [];
-    if (tahap === "siap" && !indent && !dok.fakturDiajukanPada) tanda.push(["Faktur belum diajukan", "booked"]);
+    if (tahap === "siap" && !indent && !dok.fakturDiterimaPada) tanda.push([dok.fakturDiajukanPada ? "Menunggu faktur jadi" : "Faktur belum diajukan", "booked"]);
     if (indent) tanda.push(["Indent, belum ada unit", "batal"]);
     if (dok.berkasCatatanTolak && dok.berkasStatus === "ditolak") tanda.push([`Ditolak: ${dok.berkasCatatanTolak}`, "belum"]);
     if (biroSaya && dok.spkBatal) tanda.push(["SPK batal, kembalikan berkas ke Admin", "belum"]);
     if (hari !== null) tanda.push([hari ? `${hari} hari di biro` : "Masuk biro hari ini", hari > BATAS_HARI_BIRO ? "belum" : "batal"]);
     if (dok.estimasiSelesai && hari !== null) tanda.push([`Target ${tanggal(dok.estimasiSelesai)}`,
       dok.estimasiSelesai < kunciHari() ? "belum" : "batal"]);
+    if (tahap === "beres" && !dok.motorKeluarPada) tanda.push([`STNK diserahkan ${tanggal(dok.stnkKeluarPada)}`, "ready"]);
+    else if (tahap === "beres") tanda.push([`Motor diserahkan ${tanggal(dok.motorKeluarPada)}${dok.motorTanpaBast ? " (tanpa BAST)" : ""}`, "ready"]);
     if (!biroSaya) {
-      if (["konsumen", "leasing"].includes(tahap)) tanda.push([dok.kredit ? "Kredit" : "Cash", dok.kredit ? "kredit" : "cash"]);
-      if (tahap === "konsumen" && !dok.kredit && !sudahLunas(t)) tanda.push(["Belum lunas", "belum"]);
-      if (dok.biroJasaNama && tahap !== "siap") tanda.push([dok.biroJasaNama, "batal"]);
+      if (["konsumen", "leasing", "motor"].includes(tahap)) tanda.push([dok.kredit ? "Kredit" : "Cash", dok.kredit ? "kredit" : "cash"]);
+      if (["konsumen", "motor"].includes(tahap) && !dok.kredit && !sudahLunas(t)) tanda.push(["Belum lunas", "belum"]);
+      if (dok.biroJasaNama && tahap !== "siap" && !keKonsumen) tanda.push([dok.biroJasaNama, "batal"]);
     }
     const terkunci = biroSaya && dok.spkBatal;
-    let aksi = terkunci ? null : AKSI[tahap];
+    let aksi = terkunci || !bisaSerah ? null : AKSI[tahap];
     if (tahap === "konsumen") {
       const boleh = dokumenKonsumen(x);
       if (!dok.kredit && st(dok, "bpkb") === "dikonfirmasi" && !sudahLunas(t)) tanda.push(["BPKB ditahan sampai lunas", "belum"]);
       // Kredit: tombolnya menyebut STNK/plat saja, BPKB lewat "BPKB ke leasing".
-      aksi = boleh.length ? [dok.kredit ? "Serahkan STNK / plat" : aksi[0], aksi[1]] : null;
+      aksi = boleh.length && bisaSerah ? [dok.kredit ? "Serahkan STNK / plat" : aksi[0], aksi[1]] : null;
     }
-    const pilih = !terkunci && BISA_BANYAK.includes(tahap) && !(tahap === "biro" && dok.berkasStatus !== "dikonfirmasi");
+    const pilih = !terkunci && bisaSerah && BISA_BANYAK.includes(tahap) && !(tahap === "biro" && dok.berkasStatus !== "dikonfirmasi");
     return `<article class="dok-baris ${terpilih.has(x.id) ? "dok-baris--pilih" : ""}">
       ${pilih ? `<label class="dok-cek"><input type="checkbox" class="d-pilih" value="${x.id}"
         ${terpilih.has(x.id) ? "checked" : ""} ${indent ? "disabled" : ""}
@@ -413,10 +440,10 @@ export async function halamanDokumen(wadah) {
         <span>${x.dokumen.map((k) => aman(namaDokumen(k))).join(", ")}${
           x.noPolisi && b.arah === "biro_admin" ? ` · <span class="mono">${aman(x.noPolisi)}</span>` : ""}</span></li>`).join("")}</ul>
       <footer>
-        ${penerima ? `<button type="button" class="tombol tombol--isi" data-bast-terima="${i}">Periksa &amp; setujui</button>` : ""}
-        ${!penerima && !biroSaya ? `<button type="button" class="tombol" data-bast-terima="${i}">Biro sudah tanda tangan di kertas</button>` : ""}
+        ${penerima && bisaSerah ? `<button type="button" class="tombol tombol--isi" data-bast-terima="${i}">Periksa &amp; setujui</button>` : ""}
+        ${!penerima && !biroSaya && bisaSerah ? `<button type="button" class="tombol" data-bast-terima="${i}">Biro sudah tanda tangan di kertas</button>` : ""}
         ${b.id ? `<button type="button" class="tombol tombol--polos" data-bast-lihat="${i}">Lihat BAST</button>` : ""}
-        ${penerima ? "" : `<button type="button" class="tombol tombol--polos" data-bast-batal="${i}">Batalkan</button>`}
+        ${penerima || !bisaSerah ? "" : `<button type="button" class="tombol tombol--polos" data-bast-batal="${i}">Batalkan</button>`}
       </footer>
     </article>`;
   }
@@ -425,14 +452,14 @@ export async function halamanDokumen(wadah) {
     const n = terpilih.size;
     massalEl.hidden = !n;
     if (!n) return;
-    const label = tahap === "biro" ? "Terima dokumen langsung" : (AKSI[tahap] || [""])[0];
+    const label = tahap === "biro" ? "Terima dokumen langsung" : tahap === "motor" ? "Tandai sudah diserahkan dulu" : (AKSI[tahap] || [""])[0];
     massalEl.innerHTML = `<b>${n} SPK dipilih</b>
       <button type="button" class="tombol tombol--polos" id="d-kosong">Batal pilih</button>
       <button type="button" class="tombol tombol--isi" id="d-jalan">${label}</button>`;
     massalEl.querySelector("#d-kosong").addEventListener("click", () => { terpilih.clear(); gambar(); });
     massalEl.querySelector("#d-jalan").addEventListener("click", () => {
       const x = [...terpilih].map(ambil).filter(Boolean);
-      if (tahap === "biro") panelDokumenJadi(x); else AKSI[tahap][1](x);
+      if (tahap === "biro") panelDokumenJadi(x); else if (tahap === "motor") aksiMotorLama(x); else AKSI[tahap][1](x);
     });
   }
 
@@ -448,7 +475,7 @@ export async function halamanDokumen(wadah) {
   function panelBerkas(baris) {
     const daftarBiro = biroAktif();
     if (!daftarBiro.length) { kabar("Belum ada Biro Jasa aktif. Tambahkan di Master Biro Jasa.", "rem"); return; }
-    const tanpaFaktur = baris.filter((x) => !x.dok.fakturDiajukanPada);
+    const tanpaFaktur = baris.filter((x) => !x.dok.fakturDiterimaPada);
     bukaPanel({
       judul: "Serahkan berkas ke Biro Jasa", sub: `${baris.length} SPK`,
       isi: `
@@ -460,7 +487,7 @@ export async function halamanDokumen(wadah) {
         <fieldset class="cek-grup"><legend>Berkas yang diserahkan</legend>
           ${BERKAS.map(([k, l]) => cekBaris("pb-berkas", k, l, k === "ktp" || k === "faktur")).join("")}
         </fieldset>
-        ${tanpaFaktur.length ? `<p class="peringatan">Faktur belum tercatat diajukan:
+        ${tanpaFaktur.length ? `<p class="peringatan">Faktur belum tercatat diterima:
           ${tanpaFaktur.map((x) => aman(x.dok.spkNo)).join(", ")}. Pastikan fakturnya memang sudah ada.</p>` : ""}
         <ul class="pg-daftar">${baris.map((x) => `<li><b>${aman(x.dok.pembeliNama)}</b>
           <span class="mono">${aman(x.dok.spkNo)}</span><span>${aman(kendaraan(x.dok))}</span></li>`).join("")}</ul>
@@ -625,6 +652,50 @@ export async function halamanDokumen(wadah) {
     });
   }
 
+  // ── Panel: motor ke konsumen ──────────────────────────────────
+  function panelMotor(x) {
+    const { t, dok } = x;
+    bukaPanel({
+      judul: "Serahkan motor", sub: `${dok.pembeliNama} · ${dok.spkNo}`,
+      isi: `<p><b>${aman(kendaraan(dok))}</b><br><span class="mono">${aman(dok.noRangka || "-")} / ${aman(dok.noMesin || "-")}</span></p>
+        ${!dok.kredit && !sudahLunas(t) ? `<fieldset class="cek-grup">${cekBaris("mt-izin", "1", "Serahkan walau belum lunas", false,
+          "Penjualan cash ini masih ada sisa tagihan. Pastikan sudah disetujui.")}</fieldset>` : ""}
+        <fieldset class="cek-grup"><legend>Perlengkapan yang ikut diserahkan</legend>
+          ${PERLENGKAPAN.map(([k, l]) => cekBaris("mt-isi", k, l, true)).join("")}</fieldset>
+        <label class="label" for="mt-hub">Diterima oleh</label>
+        <select class="isian" id="mt-hub"><option>Pembeli</option><option>Keluarga</option><option>Kuasa / wakil</option></select>
+        <div class="dua"><div><label class="label" for="mt-nama">Nama penerima</label><input class="isian" id="mt-nama" value="${aman(dok.pembeliNama)}"></div>
+          <div><label class="label" for="mt-hp">No. HP</label><input class="isian mono" id="mt-hp" inputmode="tel" value="${aman(t.pembeli?.telepon || "")}"></div></div>
+        <label class="label" for="mt-catatan">Catatan (opsional)</label><input class="isian" id="mt-catatan" placeholder="mis. kilometer awal, aksesoris terpasang">`,
+      pernyataan: "Dengan menyetujui, motor dan perlengkapan yang dicentang saya serahkan dan BAST terbit untuk ditandatangani penerima.",
+      oke: "Setuju & terbitkan BAST",
+      pasang(el) {
+        pasangHurufBesar(el.querySelector("#mt-nama"));
+        el.querySelector("#mt-hub").addEventListener("change", (e) => {
+          const sendiri = e.target.value === "Pembeli";
+          el.querySelector("#mt-nama").value = sendiri ? dok.pembeliNama : "";
+          el.querySelector("#mt-hp").value = sendiri ? t.pembeli?.telepon || "" : "";
+        });
+      },
+      async setuju(el) {
+        const izin = el.querySelector("input[name=mt-izin]");
+        if (izin && !izin.checked) throw new Error("SPK ini belum lunas. Centang kalau motor memang boleh dibawa.");
+        const hub = el.querySelector("#mt-hub").value;
+        const b = await serahkanMotor({ x, perlengkapan: tercentang(el, "mt-isi"),
+          penerima: { nama: el.querySelector("#mt-nama").value.trim(), kontak: el.querySelector("#mt-hp").value.trim(),
+            sebagai: hub === "Pembeli" ? "Pembeli" : `${hub}, mewakili ${dok.pembeliNama}` },
+          catatan: [izin && "Diserahkan sebelum lunas.", el.querySelector("#mt-catatan").value.trim()].filter(Boolean).join(" ") });
+        await beres(b, `${b.noBast} terbit.`);
+      },
+    });
+  }
+  async function aksiMotorLama(baris) {
+    if (!await konfirmasi({ judul: "Tandai sudah diserahkan", oke: "Tandai",
+      pesan: `${baris.length} motor ditandai sudah di konsumen tanpa BAST. Pakai ini hanya untuk motor yang sudah dibawa sebelum fitur ini ada.` })) return;
+    try { await tandaiMotorLama(baris); await beres(null, "Motor ditandai sudah diserahkan."); }
+    catch (err) { kabar(err.message, "rem"); }
+  }
+
   // ── Panel: BPKB ke leasing ────────────────────────────────────
   function panelLeasing(baris) {
     const id = baris[0].dok.leasingId;
@@ -742,9 +813,10 @@ export async function halamanDokumen(wadah) {
       if (["dikonfirmasi", "keluar"].includes(s)) catatDok(dok[`${k}DikonfirmasiPada`], l, `diterima ${dok[`${k}DikonfirmasiOlehNama`] || "Admin"}`);
       if (s === "keluar") catatDok(dok[`${k}KeluarPada`], l, `diserahkan ke ${dok[`${k}KeluarNama`] || "penerima"}`);
     });
+    if (!biroSaya && dok.motorKeluarPada) catat(dok.motorKeluarPada, `Motor diserahkan ke ${dok.motorKeluarNama || "konsumen"}`);
     gabung.forEach(([pada, daftar, teks]) => catat(pada, `${daftar.join(", ")} ${teks}`));
     jejak.sort((a, b) => a[0] - b[0]);
-    const idBast = new Set([dok.berkasBastId, ...JENIS.flatMap(([k]) =>
+    const idBast = new Set([dok.berkasBastId, biroSaya ? null : dok.motorKeluarBastId, ...JENIS.flatMap(([k]) =>
       [dok[`${k}BastId`], biroSaya ? null : dok[`${k}KeluarBastId`]])].filter(Boolean));
     const diAdmin = JENIS.filter(([k]) => st(dok, k) === "dikonfirmasi");
     const batal = t?.status === "batal";
@@ -770,7 +842,7 @@ export async function halamanDokumen(wadah) {
           : `<p class="petunjuk">Belum ada serah terima.</p>`}
         <h3 class="pg-sub-judul">BAST</h3>
         <div id="rc-bast">${idBast.size ? `<p class="petunjuk">Memuat…</p>` : `<p class="petunjuk">Belum ada BAST.</p>`}</div>
-        ${biroSaya ? "" : `<h3 class="pg-sub-judul">Koreksi</h3><div class="aksi aksi--rapat rc-koreksi">
+        ${biroSaya || !bisaSerah ? "" : `<h3 class="pg-sub-judul">Koreksi</h3><div class="aksi aksi--rapat rc-koreksi">
           ${["diserahkan", "dikonfirmasi"].includes(dok.berkasStatus)
             ? `<button type="button" class="tombol tombol--kecil" data-tarik>Tarik berkas dari biro</button>` : ""}
           ${dok.berkasStatus === "dikonfirmasi" ? diAdmin.map(([k, l]) =>

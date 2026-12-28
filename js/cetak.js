@@ -7,17 +7,19 @@
 // langsung memakainya, dan tidak tersangkut di balik tata letak
 // aplikasi utama (sidebar, tab, dsb).
 
-import { dbase, doc, getDoc, setDoc, updateDoc, serverTimestamp, catat,
-  nomorKuitansiSpk } from "./db.js?v=4.1.0";
-import { SHOWROOM, SYARAT_SPK, MASA_BERLAKU_SPK, DP_MINIMUM } from "./config.js?v=4.1.0";
-import { rupiah, terbilang, aman, tanggal, kunciHari } from "./ui.js?v=4.1.0";
-import { rekeningDari, muatRekening } from "./rekening.js?v=4.1.0";
-import { leasingDari, muatLeasing } from "./leasing.js?v=4.1.0";
-import { konfirmasi, tanya } from "./dialog.js?v=4.1.0";
-import { konfirmasiPassword, bolehAkses, sesi } from "./auth.js?v=4.1.0";
-import { muatTipe, tipeDari } from "./tipe.js?v=4.1.0";
-import { buatNotifikasi } from "./notifikasi.js?v=4.1.0";
-import { kabar } from "./ui.js?v=4.1.0";
+import { dbase, doc, getDoc, setDoc, updateDoc, serverTimestamp,
+  sertakanLog, nomorKuitansiSpk } from "./db.js?v=5.2.1";
+import { SHOWROOM, SYARAT_SPK, MASA_BERLAKU_SPK, DP_MINIMUM } from "./config.js?v=5.2.1";
+import { rupiah, terbilang, aman, tanggal, kunciHari, bacaAngka, pasangFormatUang } from "./ui.js?v=5.2.1";
+import { rekeningDari, muatRekening } from "./rekening.js?v=5.2.1";
+import { leasingDari, muatLeasing } from "./leasing.js?v=5.2.1";
+import { konfirmasi, tanya } from "./dialog.js?v=5.2.1";
+import { bukaPanel } from "./panel.js?v=5.2.1";
+import { denganKas, kasPembayaran, akunPembayaranAwal, muatAkun } from "./kasdata.js?v=5.2.1";
+import { konfirmasiPassword, bolehAkses, sesi } from "./auth.js?v=5.2.1";
+import { muatTipe, tipeDari } from "./tipe.js?v=5.2.1";
+import { buatNotifikasi } from "./notifikasi.js?v=5.2.1";
+import { kabar } from "./ui.js?v=5.2.1";
 
 function baris(label, isi) {
   return `<tr><td class="c-label">${label}</td>
@@ -32,7 +34,9 @@ const LABEL_CARA_BAYAR = { tunai: "Tunai", transfer: "Transfer", kredit: "Kredit
 // ada) jatuh balik ke jumlahBayar tunggal — tetap bisa dipakai,
 // nanti dibetulkan otomatis begitu dibuka (lihat mintaCetakKuitansi).
 export function hitungTotalDibayar(t) {
-  if (Array.isArray(t.riwayatBayar) && t.riwayatBayar.length) {
+  // Riwayat kosong pada SPK yang sudah berkuitansi berarti semua
+  // pembayarannya dihapus: totalnya nol, bukan kembali ke angka SPK.
+  if (Array.isArray(t.riwayatBayar) && (t.riwayatBayar.length || t.kuitansiTercetak)) {
     return t.riwayatBayar.reduce((s, r) => s + (r.jumlah || 0), 0);
   }
   return t.jumlahBayar || 0;
@@ -63,7 +67,14 @@ export function labelPembayaranBelumLunas(t) {
     ? "Pembayaran Leasing" : "Pembayaran Tambahan";
 }
 
+// Uang yang benar-benar sudah diterima. Angka di SPK yang kuitansinya
+// belum terbit baru rencana bayar, belum uang masuk.
+export function uangDiterima(t) {
+  return t.kuitansiTercetak ? hitungTotalDibayar(t) : 0;
+}
+
 export function sudahLunas(t) {
+  if (!t.kuitansiTercetak) return false;
   const total = hitungTotalDibayar(t);
   const efektif = hargaEfektif(t);
   return efektif > 0 && total >= efektif;
@@ -816,7 +827,7 @@ function muatSheetJS() {
 // tebus (subdokumen units/{id}/rahasia/harga) HANYA dibaca kalau
 // peran ini punya izin laba.lihat (Owner/Admin) — sama seperti
 // firestore.rules, Sales memang tidak boleh melihatnya.
-async function siapkanDataEkspor(daftar, petaAwal) {
+export async function siapkanDataEkspor(daftar, petaAwal) {
   const bisaLihatLaba = bolehAkses("laba.lihat");
   const peta = new Map(petaAwal || []);
   const tebus = new Map();
@@ -860,7 +871,7 @@ async function siapkanDataEkspor(daftar, petaAwal) {
 //
 // BBN diambil dari SPK (disimpan sejak v3.12.1); SPK lama yang belum
 // punya field ini memakai BBN dari Master Tipe saat ini.
-function hitungKeuangan(t, d) {
+export function hitungKeuangan(t, d) {
   const tipe = tipeDari(t.tipeId) || {};
   const batal = t.status === "batal";
   const otr = Number(t.hargaOtr || 0);
@@ -894,7 +905,7 @@ function hitungKeuangan(t, d) {
 // Rekap total seluruh report. Total uang (OTR, diskon, dst) dari
 // semua SPK yang tidak batal; total tebus & profit HANYA dari SPK yang
 // profitnya bisa dihitung (tebus unit lengkap).
-function rekapKeuangan(daftar, d) {
+export function rekapKeuangan(daftar, d) {
   const r = { nAktif: 0, nBatal: 0, nProfit: 0, belum: [],
     offroad: 0, bbn: 0, otr: 0, diskon: 0, dp: 0, komisi: 0, cashback: 0,
     hargaTebus: 0, profit: 0 };
@@ -933,8 +944,8 @@ function barisEkspor(t, d) {
     "Tenor (bln)": k.tenor,
     "Cicilan/bln": k.cicilan,
     "Status": batal ? "Batal" : (sudahLunas(t) ? "Lunas" : "Belum Lunas"),
-    "Total Dibayar": hitungTotalDibayar(t),
-    "Sisa Tagihan": Math.max(hargaEfektif(t) - hitungTotalDibayar(t), 0),
+    "Total Dibayar": uangDiterima(t),
+    "Sisa Tagihan": Math.max(hargaEfektif(t) - uangDiterima(t), 0),
     "Sales": t.salesNama || "", "Nama Agen": t.agenNama || "",
   };
   if (d.bisaLihatAgen) baris["Komisi Agen"] = k.komisi;
@@ -1432,6 +1443,87 @@ export async function cetakKoreksiRiwayatBayar(t, koreksi) {
 // pemanggilan, isinya id SPK yang pembayarannya sedang diproses.
 const sedangMemprosesPembayaran = new Set();
 
+// Simpan satu pembayaran: riwayat SPK, status unit, QR kuitansi, buku
+// kas, dan log berubah bersamaan atau tidak sama sekali. SPK dibaca ulang
+// di dalam transaksi, jadi dua orang yang mencatat bersamaan tidak saling
+// menimpa.
+async function simpanPembayaran(t, { entri, sebelum, pertama, aksi, ringkas }) {
+  return denganKas(async (trx, kas) => {
+    const ref = doc(dbase, "transaksi", t.id);
+    const segar = (await trx.get(ref)).data();
+    if (!segar || segar.status === "batal") throw new Error("SPK ini sudah dibatalkan atau dihapus.");
+    if ((segar.riwayatBayar || []).length !== sebelum.length) {
+      throw new Error("Ada pembayaran lain yang baru saja dicatat untuk SPK ini. Muat ulang halaman.");
+    }
+    const riwayat = [...sebelum, entri];
+    const total = riwayat.reduce((j, r) => j + (r.jumlah || 0), 0);
+    const lunas = hargaEfektif(segar) > 0 && total >= hargaEfektif(segar);
+    trx.update(ref, { riwayatBayar: riwayat, totalDibayar: total, statusBayar: lunas ? "lunas" : "dp",
+      ...(pertama ? { kuitansiTercetak: true, kuitansiNo: entri.kuitansiNo, kuitansiKode: entri.kodeAman,
+        kuitansiTercetakPada: serverTimestamp() } : {}) });
+    // Lunas dan unitnya nyata (bukan Indent): Dipesan → Terjual.
+    if (lunas && segar.unitId) trx.update(doc(dbase, "units", segar.unitId), { status: "terjual" });
+    trx.set(doc(dbase, "kuitansi_publik", entri.kodeAman), dataKuitansiPublik(t, entri, total));
+    kasPembayaran(kas, t, entri);
+    sertakanLog(trx, aksi, { koleksi: "transaksi", docId: t.id, ringkas });
+    return { riwayat, total, lunas };
+  });
+}
+const teksAkun = (akun) => akun.map((a) => akun.length > 1 ? `${a.nama} ${rupiah(a.jumlah)}` : a.nama).join(" + ");
+
+// Formulir terima pembayaran sesudah DP: jumlah (terisi sisa tagihan),
+// diterima ke mana, dan alasan kalau bukan pelunasan penuh.
+async function panelPembayaran(t, sisa) {
+  const daftarAkun = await muatAkun();
+  const kredit = (t.caraBayar || []).includes("kredit");
+  const riwayat = Array.isArray(t.riwayatBayar) ? t.riwayatBayar : [];
+  const terakhir = riwayat[riwayat.length - 1];
+  // Kredit dicairkan leasing lewat transfer; cash mengikuti cara bayar SPK.
+  const bawaan = (kredit || (t.caraBayar || []).includes("transfer"))
+    ? (daftarAkun.find((a) => a.id === t.rekeningId) || daftarAkun[1] || daftarAkun[0]).id : "tunai";
+  return new Promise((selesai) => {
+    let hasil = null;
+    const { el } = bukaPanel({
+      judul: "Terima pembayaran", sub: `${t.pembeli?.nama || "-"} · ${t.spkNo}`,
+      isi: `<dl class="rinci"><div><dt>Sisa tagihan</dt><dd><b>${rupiah(sisa)}</b></dd></div>
+          ${terakhir ? `<div><dt>Pembayaran terakhir</dt><dd>${rupiah(terakhir.jumlah)} · ${tanggal(terakhir.tanggal)}</dd></div>` : ""}</dl>
+        <label class="label" for="by-jumlah">Jumlah diterima (Rp)</label>
+        <input class="isian isian--uang" id="by-jumlah" value="${sisa.toLocaleString("id-ID")}">
+        <label class="label" for="by-akun">Diterima ke</label>
+        <select class="isian" id="by-akun">${daftarAkun.map((a) =>
+          `<option value="${aman(a.id)}" ${a.id === bawaan ? "selected" : ""}>${aman(a.nama)}</option>`).join("")}</select>
+        <div id="by-beda" hidden><p class="peringatan">Bukan pelunasan penuh. Tulis alasannya, akan tercatat di log.</p>
+          <label class="label" for="by-alasan">Alasan</label><input class="isian" id="by-alasan"
+            placeholder="mis. konsumen baru bayar sebagian"></div>
+        <fieldset class="cek-grup" id="by-dobel" hidden><label class="centang"><input type="checkbox">
+          <span>Ini bukan input dobel<small>Jumlahnya sama persis dengan pembayaran terakhir.</small></span></label></fieldset>`,
+      pernyataan: "Kuitansi langsung terbit dan uangnya masuk buku kas.",
+      oke: "Simpan & cetak kuitansi",
+      pasang(p) {
+        const j = p.querySelector("#by-jumlah"); pasangFormatUang(j);
+        const cek = () => { const n = bacaAngka(j);
+          p.querySelector("#by-beda").hidden = n === sisa;
+          p.querySelector("#by-dobel").hidden = !(terakhir && n === terakhir.jumlah); };
+        j.addEventListener("input", cek); cek();
+      },
+      setuju(p) {
+        const jumlah = bacaAngka(p.querySelector("#by-jumlah"));
+        const alasan = p.querySelector("#by-alasan").value.trim();
+        const dobel = p.querySelector("#by-dobel");
+        if (jumlah <= 0) throw new Error("Jumlah harus lebih dari 0.");
+        if (jumlah !== sisa && !alasan) throw new Error("Isi alasannya, karena bukan pelunasan penuh.");
+        if (!dobel.hidden && !dobel.querySelector("input").checked) throw new Error("Jumlahnya sama dengan pembayaran terakhir. Centang kalau memang bukan input dobel.");
+        hasil = { jumlah, alasan: jumlah === sisa ? "" : alasan, akun: daftarAkun.find((a) => a.id === p.querySelector("#by-akun").value) };
+      },
+    });
+    // Panel ditutup lewat tombol mana pun (setuju, batal, Escape).
+    const jaga = new MutationObserver(() => {
+      if (!el.isConnected) { jaga.disconnect(); selesai(hasil); }
+    });
+    jaga.observe(document.body, { childList: true });
+  });
+}
+
 export async function mintaCetakKuitansi(t, muatUlang) {
   if (!t) return;
   // Terima pembayaran & kuitansi khusus Owner/Admin. Tanpa penjaga ini,
@@ -1500,9 +1592,11 @@ export async function mintaCetakKuitansi(t, muatUlang) {
   // ── Belum pernah dicetak SAMA SEKALI: ini pembayaran PERTAMA,
   // wajib tinjau ulang + password (mengunci identitas & unit).
   if (!tKerja.kuitansiTercetak) {
+    const akunAwal = await akunPembayaranAwal(tKerja, tKerja.jumlahBayar || 0);
     const lanjut = await konfirmasi({
       judul: "Tinjau ulang sebelum mencetak kuitansi",
-      pesan: "Setelah kuitansi ini dicetak, data kendaraan, identitas " +
+      pesan: `Diterima <b>${rupiah(tKerja.jumlahBayar || 0)}</b> ke <b>${aman(teksAkun(akunAwal))}</b>. ` +
+             "Setelah kuitansi ini dicetak, data kendaraan, identitas " +
              "pembeli, dan nama pemakai (STNK) pada SPK ini TIDAK BISA " +
              "diubah lagi lewat sistem. Pastikan semuanya sudah benar. " +
              "Lanjutkan cetak kuitansi?",
@@ -1535,28 +1629,10 @@ export async function mintaCetakKuitansi(t, muatUlang) {
         kuitansiNo, kodeAman, jumlah, sumber: "konsumen",
         sumberNama: tKerja.pembeli?.nama || "-",
         keterangan: lunasSekarang ? "Lunas" : "DP",
-        tanggal: new Date(),
+        tanggal: new Date(), akun: akunAwal,
       };
-
-      await updateDoc(doc(dbase, "transaksi", t.id), {
-        kuitansiTercetak: true, kuitansiNo, kuitansiKode: kodeAman,
-        kuitansiTercetakPada: serverTimestamp(),
-        riwayatBayar: [entri], totalDibayar: jumlah,
-        statusBayar: lunasSekarang ? "lunas" : "dp",
-      });
-      // Begitu lunas & unitnya nyata (bukan Indent), pindahkan status
-      // Data Unit dari Dipesan → Terjual. Kalau masih DP, unit tetap
-      // Dipesan (belum terjual sungguhan).
-      if (lunasSekarang && tKerja.unitId) {
-        try {
-          await updateDoc(doc(dbase, "units", tKerja.unitId), { status: "terjual" });
-        } catch { /* jangan sampai gagal di sini menghentikan kuitansi */ }
-      }
-      await setDoc(doc(dbase, "kuitansi_publik", kodeAman),
-        dataKuitansiPublik(tKerja, entri, jumlah));
-      await catat("kuitansi_dicetak", {
-        koleksi: "transaksi", docId: t.id, ringkas: `${tKerja.spkNo} · ${kuitansiNo}`,
-      });
+      await simpanPembayaran(tKerja, { entri, sebelum: [], pertama: true, aksi: "kuitansi_dicetak",
+        ringkas: `${tKerja.spkNo} · ${kuitansiNo} · ${teksAkun(akunAwal)}` });
       kabar(`Kuitansi ${kuitansiNo} tercetak & data SPK ini terkunci.`, "netral");
       await buatNotifikasi(tKerja.salesUid, "Pembayaran Tercatat",
         `${entri.keterangan} ${rupiah(jumlah)} untuk ${tKerja.pembeli?.nama || "-"} ` +
@@ -1586,70 +1662,10 @@ export async function mintaCetakKuitansi(t, muatUlang) {
   // seseorang sengaja MENGUBAH angka ini jadi bukan pelunasan penuh,
   // itu kejadian tidak biasa dan wajib alasan tambahan.
   const totalSaatIni = hitungTotalDibayar(tKerja);
-  const sisaSebelum = hargaEfektif(tKerja) - totalSaatIni;
-  const isian = await tanya({
-    judul: "Catat Pembayaran (Pelunasan)",
-    pesan: `Sisa tagihan SPK ${tKerja.spkNo}: ${rupiah(sisaSebelum)}. Field di ` +
-           `bawah sudah otomatis diisi sesuai Pelunasan penuh — cukup klik ` +
-           `OK kalau memang segini yang diterima. Showroom cuma pernah ` +
-           `menerima DP dan Pelunasan (tidak ada pembayaran bertahap lain) — ` +
-           `kalau angkanya perlu diubah jadi BUKAN pelunasan penuh, sistem ` +
-           `akan minta alasan tambahan.`,
-    nilai: String(Math.max(sisaSebelum, 0)),
-    tipeIsian: "number",
-  });
-  if (isian === null) return;
-  const jumlahBaru = Number(String(isian).replace(/\D/g, "")) || 0;
-  if (jumlahBaru <= 0) {
-    kabar("Jumlah harus lebih dari 0.", "rem");
-    return;
-  }
-
-  // Kalau BUKAN pelunasan penuh persis sesuai sisa tagihan (baik
-  // kurang maupun lebih), ini kejadian tidak biasa — wajib alasan
-  // eksplisit, supaya tidak ada lagi angka "asal ketik" tanpa jejak
-  // kenapa itu diketik.
-  let alasanBeda = "";
-  if (jumlahBaru !== Math.max(sisaSebelum, 0)) {
-    alasanBeda = await tanya({
-      judul: "⚠️ Bukan Pelunasan Penuh — Alasan?",
-      pesan: `Sisa tagihan seharusnya ${rupiah(sisaSebelum)}, tapi yang ` +
-             `dicatat ${rupiah(jumlahBaru)}. Jelaskan alasannya (wajib, akan ` +
-             `tercatat di log) — mis. pembayaran sebagian, ada kelebihan ` +
-             `bayar, dsb.`,
-      petunjuk: "mis. Konsumen baru bayar sebagian, sisanya menyusul",
-    });
-    if (alasanBeda === null) return;
-    if (!alasanBeda.trim()) {
-      kabar("Alasan wajib diisi kalau jumlahnya bukan pelunasan penuh.", "rem");
-      return;
-    }
-  }
-
-  // Deteksi kemungkinan input dobel — jumlah PERSIS sama dengan
-  // pembayaran TERAKHIR yang tercatat untuk SPK ini. Bukan berarti
-  // otomatis salah (bisa saja kebetulan/memang cicilan tetap tiap
-  // bulan), makanya tidak diblokir — tapi wajib disadari & dikonfirmasi
-  // secara eksplisit, bukan lewat begitu saja tanpa jeda.
-  const riwayatSaatIni = Array.isArray(tKerja.riwayatBayar) ? tKerja.riwayatBayar : [];
-  const entriTerakhir = riwayatSaatIni.length ? riwayatSaatIni[riwayatSaatIni.length - 1] : null;
-  const kemungkinanDobel = entriTerakhir && entriTerakhir.jumlah === jumlahBaru;
-
-  const sisaSetelah = Math.max(sisaSebelum - jumlahBaru, 0);
-  const lanjutBayar = await konfirmasi({
-    judul: kemungkinanDobel ? "⚠️ Jumlah Sama Seperti Pembayaran Terakhir" : "Konfirmasi Pembayaran",
-    pesan: (kemungkinanDobel
-      ? `PERHATIAN: pembayaran TERAKHIR yang tercatat untuk SPK ini juga ` +
-        `persis ${rupiah(entriTerakhir.jumlah)} (${aman(entriTerakhir.keterangan)}, ` +
-        `${tanggal(entriTerakhir.tanggal)}). Pastikan ini BUKAN pengulangan/salah ` +
-        `input dari yang sebelumnya. `
-      : "") +
-      `SPK ${tKerja.spkNo} — pembeli ${aman(tKerja.pembeli?.nama || "-")}. ` +
-      `Akan dicatat: ${rupiah(jumlahBaru)}. Sisa tagihan setelah ini: ${rupiah(sisaSetelah)}.`,
-    oke: kemungkinanDobel ? "Ya, Ini Memang Benar" : "Ya, Catat Pembayaran",
-    bahaya: !!kemungkinanDobel,
-  });
-  if (!lanjutBayar) return;
+  const sisaSebelum = Math.max(hargaEfektif(tKerja) - totalSaatIni, 0);
+  const isian = await panelPembayaran(tKerja, sisaSebelum);
+  if (!isian) return;
+  const { jumlah: jumlahBaru, alasan: alasanBeda, akun } = isian;
 
   // Kunci sederhana anti-klik-ganda — tombol "Terima Pembayaran"
   // bisa saja diklik dua kali cepat (jaringan lambat, atau tidak
@@ -1671,27 +1687,13 @@ export async function mintaCetakKuitansi(t, muatUlang) {
     const entri = {
       kuitansiNo, kodeAman, jumlah: jumlahBaru, sumber, sumberNama,
       keterangan: lunasBaru ? "Pelunasan" : labelPembayaranBelumLunas(tKerja),
-      tanggal: new Date(),
+      tanggal: new Date(), akun: [{ ...akun, jumlah: jumlahBaru }],
       ...(alasanBeda ? { catatanBedaPelunasan: alasanBeda.trim() } : {}),
     };
-    const riwayatBaru = [...(tKerja.riwayatBayar || []), entri];
-
-    await updateDoc(doc(dbase, "transaksi", t.id), {
-      riwayatBayar: riwayatBaru, totalDibayar: totalBaru,
-      statusBayar: lunasBaru ? "lunas" : "dp",
-    });
-    if (lunasBaru && tKerja.unitId) {
-      try {
-        await updateDoc(doc(dbase, "units", tKerja.unitId), { status: "terjual" });
-      } catch { /* jangan sampai gagal di sini menghentikan kuitansi */ }
-    }
-    await setDoc(doc(dbase, "kuitansi_publik", kodeAman),
-      dataKuitansiPublik(tKerja, entri, totalBaru));
-    await catat("pembayaran_dicatat", {
-      koleksi: "transaksi", docId: t.id,
-      ringkas: `${tKerja.spkNo} · ${kuitansiNo} · ${rupiah(jumlahBaru)}` +
-               (alasanBeda ? ` · BUKAN pelunasan penuh (seharusnya ${rupiah(sisaSebelum)}). ` +
-                 `Alasan: ${alasanBeda.trim()}` : ""),
+    const { riwayat: riwayatBaru } = await simpanPembayaran(tKerja, {
+      entri, sebelum: tKerja.riwayatBayar || [], aksi: "pembayaran_dicatat",
+      ringkas: `${tKerja.spkNo} · ${kuitansiNo} · ${rupiah(jumlahBaru)} · ${akun.nama}` +
+        (alasanBeda ? ` · BUKAN pelunasan penuh (seharusnya ${rupiah(sisaSebelum)}). Alasan: ${alasanBeda}` : ""),
     });
     kabar(`Pembayaran ${rupiah(jumlahBaru)} tercatat (${kuitansiNo}).`, "netral");
     await buatNotifikasi(tKerja.salesUid, "Pembayaran Tercatat",

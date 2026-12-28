@@ -8,8 +8,8 @@
 // Aksi selalu di toolbar atas, di posisi yang sama di semua layar,
 // supaya tangan hafal tanpa harus membaca.
 
-import { aman } from "./ui.js?v=4.1.0";
-import { ZONA } from "./config.js?v=4.1.0";
+import { aman } from "./ui.js?v=5.2.1";
+import { ZONA } from "./config.js?v=5.2.1";
 
 export function jamSekarang() {
   return new Date().toLocaleString("id-ID", {

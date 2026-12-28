@@ -1475,3 +1475,87 @@ select.isian {
 .akses-baris { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--garis-2); }
 .akses-baris input { width: 19px; height: 19px; accent-color: var(--biru); }
 .akses-baris small { margin-left: auto; color: var(--abu); font-size: 12.5px; }
+
+/* ══════════════════════════════════════════════════════════
+   v5: layar masuk bertema, buku kas, laporan, panduan
+   ══════════════════════════════════════════════════════════ */
+.tema-motif { position: absolute; inset: 0 0 auto; height: 210px; z-index: 0; pointer-events: none; color: #fff; }
+.tema-motif svg { width: 100%; height: 100%; display: block; }
+.masuk-brand { padding-top: 200px; justify-content: flex-end; }
+.masuk-brand-isi { max-width: 62%; margin-bottom: auto; }
+.tema-ucapan { margin-top: 26px; padding-top: 20px; border-top: 1px solid rgba(255,255,255,.28); }
+.tema-judul { font-size: 26px; font-weight: 700; line-height: 1.2; letter-spacing: -.02em; margin: 0 0 6px; text-wrap: balance; }
+.tema-isi { font-size: 14px; color: rgba(255,255,255,.88); margin: 0; text-wrap: pretty; }
+.masuk .tombol--utama { background: var(--aksen-tema, var(--biru)); border-color: var(--aksen-tema, var(--biru)); color: #fff; }
+.masuk .eyebrow { color: var(--aksen-tema, var(--biru)); }
+.tm-letup { animation: tm-letup 3.4s ease-out infinite; }
+.tm-ayun { animation: tm-ayun 4.2s ease-in-out infinite; }
+.tm-putar { animation: tm-putar 40s linear infinite; }
+.tm-hujan { animation: tm-hujan 1.6s linear infinite; }
+@keyframes tm-letup { 0% { transform: scale(.25); opacity: 0; } 22% { opacity: 1; } 60% { transform: scale(1); opacity: 1; } 100% { transform: scale(1.06); opacity: .35; } }
+@keyframes tm-ayun { 0%, 100% { transform: rotate(-3deg); } 50% { transform: rotate(3deg); } }
+@keyframes tm-putar { to { transform: rotate(360deg); } }
+@keyframes tm-hujan { from { transform: translate(6px,-18px); opacity: .2; } 40% { opacity: 1; } to { transform: translate(-6px,18px); opacity: .2; } }
+@media (prefers-reduced-motion: reduce) { .tm-letup, .tm-ayun, .tm-putar, .tm-hujan { animation: none; } }
+@media (max-width: 860px) {
+  .tema-motif { height: 110px; opacity: .85; }
+  .masuk-brand { padding: 96px 22px 20px; }
+  .masuk-brand .masuk-logo { display: none; }
+  .tema-ucapan { margin-top: 12px; padding-top: 12px; }
+  .tema-judul { font-size: 19px; }
+  .tema-isi { font-size: 13px; }
+}
+@media (max-height: 700px) and (min-width: 861px) { .masuk-brand { padding-top: 130px; } .tema-motif { height: 140px; } }
+
+.aksi-kas { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.akun-kas { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.kas-kartu { text-align: left; background: var(--kartu); border: 1px solid var(--garis); border-radius: var(--r); padding: 11px 14px; cursor: pointer; font: inherit; color: inherit; min-width: 0; }
+.kas-kartu span { display: block; font-size: 12.5px; color: var(--abu); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kas-kartu b { display: block; font-size: 18px; font-variant-numeric: tabular-nums; margin-top: 2px; }
+.kas-kartu:hover { border-color: var(--biru); }
+.kas-kartu--aktif { background: var(--biru-muda); border-color: var(--biru); box-shadow: inset 0 0 0 1px var(--biru); }
+.ajakan { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; background: var(--kuning-mu); border-radius: var(--r); padding: 12px 16px; margin: 0 0 14px; }
+.ajakan b, .ajakan span { display: block; }
+.ajakan span { font-size: 13px; color: var(--kuning); }
+.angka-baris--empat { grid-template-columns: repeat(4, 1fr); margin-bottom: 12px; }
+.angka-baris--dua { grid-template-columns: 1fr 1fr; }
+.angka-baris .naik { color: var(--hijau); } .angka-baris .turun { color: var(--merah); }
+.gulir { overflow-x: auto; }
+.tabel .angka-kanan { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tabel td small { display: block; font-size: 12px; color: var(--abu); }
+.baris-batal td { color: var(--abu-2); text-decoration: line-through; }
+.baris-batal small { text-decoration: none; }
+.isian--uang { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pemisah--tebal { border-top: 2px solid var(--garis); padding-top: 14px; margin-top: 18px; }
+.umur-baris { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 14px; }
+.umur { padding: 10px 14px; border-radius: var(--r); background: var(--hijau-mu); color: var(--hijau); }
+.umur b { display: block; font-size: 20px; } .umur span { font-size: 12.5px; }
+.umur--1 { background: var(--biru-muda); color: var(--biru-tua); } .umur--2 { background: var(--kuning-mu); color: var(--kuning); } .umur--3 { background: var(--merah-mu); color: var(--merah); }
+.laba-dua { align-items: start; margin-top: 14px; } .laba-dua h4 { margin: 0 0 6px; font-size: 13.5px; }
+.lipat { margin: 14px 0; } .lipat summary { cursor: pointer; font-weight: 600; padding: 8px 0; color: var(--biru-tua); }
+.laporan-nav { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+.laporan-isi section { padding: 18px 0; border-top: 1px solid var(--garis); scroll-margin-top: 12px; }
+.laporan-isi section h2 { font-size: 18px; margin: 0 0 8px; } .laporan-isi section h2 small { font-size: 12.5px; font-weight: 500; color: var(--abu); margin-left: 6px; }
+.laporan-isi section h3 { font-size: 14px; margin: 14px 0 6px; }
+.laporan-isi .gulir + .gulir { margin-top: 12px; }
+.panduan details { border-bottom: 1px solid var(--garis); }
+.panduan summary { cursor: pointer; font-weight: 600; font-size: 15px; padding: 13px 4px; }
+.panduan ol { margin: 0 0 10px; padding-left: 26px; max-width: 70ch; } .panduan li { padding: 3px 0; }
+.panduan p { margin: 0 0 14px; padding: 9px 12px; background: var(--lapis); border-radius: var(--r); max-width: 72ch; font-size: 13.5px; }
+@media (max-width: 860px) {
+  .aksi-kas { width: 100%; } .aksi-kas > * { flex: 1; }
+  .akun-kas { grid-template-columns: 1fr 1fr; } .kas-kartu b { font-size: 15px; }
+  .angka-baris--empat, .angka-baris--dua { grid-template-columns: 1fr 1fr; }
+  .angka-baris--empat b { font-size: 16px; }
+  .umur-baris { grid-template-columns: 1fr 1fr; }
+}
+.alat-baris--kas > input[type=month] { flex: 0 0 180px; }
+.alat-baris--kas > .tombol { flex: none; white-space: nowrap; }
+.aksi-kas input[type=month] { width: 180px; }
+.lembar-atas:has(.aksi-kas) { flex-wrap: wrap; }
+.angka-baris + .ajakan { margin-top: 12px; }
+@media (max-width: 860px) {
+  .tema-motif { height: 92px; }
+  .alat-baris--kas > input[type=month] { flex: none; }
+  .aksi-kas .tombol { white-space: nowrap; padding-inline: 10px; }
+}

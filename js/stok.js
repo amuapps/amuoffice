@@ -5,17 +5,17 @@ import {
   dbase, collection, doc, getDoc, getDocs, setDoc, deleteDoc, query, where,
   orderBy, limit, writeBatch, serverTimestamp, increment, pakaiNilaiUnik,
   sertakanLog, tandaBaru, catat, runTransaction,
-} from "./db.js?v=4.1.0";
-import { bolehAkses, sesi } from "./auth.js?v=4.1.0";
-import { PERAN } from "./roles.js?v=4.1.0";
-import { muatTipe, tipeDari, sinkronKatalog } from "./tipe.js?v=4.1.0";
-import { pecahHarga } from "./config.js?v=4.1.0";
-import { beritahu } from "./dialog.js?v=4.1.0";
-import { muatSupplier, supplierAktif } from "./supplier.js?v=4.1.0";
-import { beriTahuSemuaOwner } from "./notifikasi.js?v=4.1.0";
-import { hitungTotalDibayar, hargaEfektif } from "./cetak.js?v=4.1.0";
+} from "./db.js?v=5.2.1";
+import { bolehAkses, sesi } from "./auth.js?v=5.2.1";
+import { PERAN } from "./roles.js?v=5.2.1";
+import { muatTipe, tipeDari, sinkronKatalog } from "./tipe.js?v=5.2.1";
+import { pecahHarga } from "./config.js?v=5.2.1";
+import { beritahu } from "./dialog.js?v=5.2.1";
+import { muatSupplier, supplierAktif } from "./supplier.js?v=5.2.1";
+import { beriTahuSemuaOwner } from "./notifikasi.js?v=5.2.1";
+import { hitungTotalDibayar, hargaEfektif } from "./cetak.js?v=5.2.1";
 import {
-  rupiah, aman, kabar, tanggal, pasangFormatUang, bacaAngka, pasangBersihkanKode, kunciHari } from "./ui.js?v=4.1.0";
+  rupiah, aman, kabar, tanggal, pasangFormatUang, bacaAngka, pasangBersihkanKode, kunciHari } from "./ui.js?v=5.2.1";
 
 // No. Rangka & No. Mesin sering diketik dengan spasi yang tidak
 // konsisten (mis. "MD17M 5027277" vs "MD17M5027277") — kalau cuma
@@ -149,6 +149,19 @@ function formUnit(daftarTipe, bisaLihatHarga, daftarSupplier) {
 
 let saringAwal = null;
 export function aturSaringStok(s) { saringAwal = s; }
+
+// Unit dari versi sebelum 4.1 belum punya penanda sudah/belum isi modal.
+// Dicek sekali per unit, supaya ikut muncul di "Modal belum diisi".
+async function tandaiModalUnitLama() {
+  const lama = (await getDocs(collection(dbase, "units"))).docs.filter((d) => d.data().modalTerisi === undefined);
+  for (let i = 0; i < lama.length; i += 200) {
+    const bagian = lama.slice(i, i + 200);
+    const isi = await Promise.all(bagian.map((d) => getDoc(doc(dbase, "units", d.id, "rahasia", "harga"))));
+    const batch = writeBatch(dbase);
+    bagian.forEach((d, n) => batch.update(doc(dbase, "units", d.id), { modalTerisi: isi[n].exists() && Number(isi[n].data().hargaTebus) > 0 }));
+    await batch.commit();
+  }
+}
 
 export async function halamanStok(wadah) {
   const bisaUbah = bolehAkses("stok.ubah");
@@ -331,6 +344,7 @@ export async function halamanStok(wadah) {
     // warna, tanggal) disaring di aplikasi lewat terapkanFilterLokal().
     // "Di Channel" bukan status — itu LOKASI. Ambil semua lalu saring
     // unit yang lokasiId-nya terisi (stoknya tetap dihitung Ready).
+    if (status === "tanpamodal" && bisaLihatHarga) await tandaiModalUnitLama();
     const snap = ["semua", "dichannel", "tanpamodal"].includes(status)
       ? await getDocs(query(collection(dbase, "units"), limit(3000)))
       : await getDocs(query(
@@ -728,7 +742,7 @@ export async function halamanStok(wadah) {
     // Perbaiki data transfer v3.16.1 (status "transfer" + stok
     // berkurang) → Ready lagi, lokasi tetap di channel-nya.
     try {
-      const { migrasiStatusTransfer } = await import("./transfer.js?v=4.1.0");
+      const { migrasiStatusTransfer } = await import("./transfer.js?v=5.2.1");
       const n = await migrasiStatusTransfer();
       if (n) kabar(`${n} unit di Channel dipulihkan: status Ready & stok dikembalikan.`, "netral");
     } catch { /* tidak menghalangi halaman */ }

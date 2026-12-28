@@ -4,21 +4,22 @@
 // Menambah halaman: daftarkan menunya di roles.js, lalu tambahkan satu
 // baris di peta `khusus` di bawah.
 
-import { SHOWROOM, VERSI, MODE_UJI, MEREK } from "./config.js?v=4.1.0";
+import { SHOWROOM, VERSI, MODE_UJI, MEREK } from "./config.js?v=5.2.1";
 import { masuk, keluar, pantauSesi, bolehAkses, pesanTolak, sesi,
-  ubahPasswordSendiri, mintaResetPassword, ubahEmailSendiri } from "./auth.js?v=4.1.0";
-import { PERAN, batasDiskon, semuaMenu, menuBerlabel, boleh } from "./roles.js?v=4.1.0";
-import { saatKoneksiBerubah, catat, dbase, doc, getDoc } from "./db.js?v=4.1.0";
+  ubahPasswordSendiri, mintaResetPassword, ubahEmailSendiri } from "./auth.js?v=5.2.1";
+import { PERAN, batasDiskon, semuaMenu, menuBerlabel, boleh } from "./roles.js?v=5.2.1";
+import { saatKoneksiBerubah, catat, dbase, doc, getDoc } from "./db.js?v=5.2.1";
 import { daftar, mulaiRouter, pergiKe, saatDitolak, bersihkanRute }
-  from "./router.js?v=4.1.0";
-import { kabar, rupiah, aman, kunciHari, namaTampilan } from "./ui.js?v=4.1.0";
-import { konfirmasi, tanya } from "./dialog.js?v=4.1.0";
-import { muatLabelKustom } from "./label.js?v=4.1.0";
-import { muatAksesKustom } from "./akses.js?v=4.1.0";
-import { muatBatasDiskon } from "./roles.js?v=4.1.0";
-import { halamanInbox, pasangLencana } from "./notifikasi.js?v=4.1.0";
-import { muatPerusahaan } from "./perusahaan.js?v=4.1.0";
-import { halamanSegera } from "./segera.js?v=4.1.0";
+  from "./router.js?v=5.2.1";
+import { kabar, rupiah, aman, kunciHari, namaTampilan } from "./ui.js?v=5.2.1";
+import { konfirmasi, tanya } from "./dialog.js?v=5.2.1";
+import { muatLabelKustom } from "./label.js?v=5.2.1";
+import { muatAksesKustom } from "./akses.js?v=5.2.1";
+import { pasangTema } from "./tema.js?v=5.2.1";
+import { muatBatasDiskon } from "./roles.js?v=5.2.1";
+import { halamanInbox, pasangLencana } from "./notifikasi.js?v=5.2.1";
+import { muatPerusahaan } from "./perusahaan.js?v=5.2.1";
+import { halamanSegera } from "./segera.js?v=5.2.1";
 
 // ── Muat-nanti (lazy) untuk halaman-halaman besar ────────────────
 // Sebelumnya SEMUA modul halaman (spk.js, laporan.js, stok.js, dst
@@ -30,7 +31,7 @@ import { halamanSegera } from "./segera.js?v=4.1.0";
 // tetap cepat) — aplikasi jadi jauh lebih ringan waktu pertama kali
 // dibuka/masuk.
 async function muatHalaman(modul, nama) {
-  const m = await import(`./${modul}.js?v=4.1.0`);
+  const m = await import(`./${modul}.js?v=5.2.1`);
   return m[nama];
 }
 
@@ -164,20 +165,27 @@ const IKON = {
   "DOK-02": "M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6",
   "SYS-02": "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8m-6 9c0-4 3-6 6-6s6 2 6 6m1-9a3 3 0 1 0-1-5.8M18 14c2 .6 3 2.500 3 5",
   "SYS-11": "M5 12l5 5L20 7",
+  "KAS-01": "M4 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zm0 0a2 2 0 0 1 2-2h10v2m0 6.500h.1",
+  "RPT-01": "M5 3h10l4 4v14H5zM9 17v-4m3 4V9m3 8v-2",
+  "INV-08": "M4 8l8-4 8 4v8l-8 4-8-4zm0 0l8 4 8-4m-8 4v8",
+  "DOK-03": "M4 6h16v12H4zM4 10h16M8 15h3",
+  "DOK-04": "M5 12a3.500 3.500 0 1 0 0-.1M8.500 12H21m-4 0v3.500M20.500 12v2.500",
+  "PND-01": "M12 6c-2-2-5-2-8-2v14c3 0 6 0 8 2 2-2 5-2 8-2V4c-3 0-6 0-8 2zm0 0v14",
 };
 const ikon = (kode) => `<svg class="nav-ikon" viewBox="0 0 24 24" aria-hidden="true"><path d="${
   IKON[kode] || "M12 11.500a.5.5 0 1 0 0 1 .5.5 0 0 0 0-1"}"/></svg>`;
 
 // Empat menu yang paling sering dipakai tiap peran, di bawah layar HP.
 const MENU_BAWAH = {
-  owner: ["BRD-01", "SLS-02", "DOK-01", "SYS-11"],
-  admin: ["BRD-01", "SLS-01", "DOK-01", "SLS-02"],
+  owner: ["BRD-01", "SLS-02", "DOK-01", "KAS-01"],
+  admin: ["BRD-01", "SLS-01", "DOK-01", "KAS-01"],
+  admin_stnk: ["BRD-01", "DOK-02", "DOK-01", "DOK-04"],
   sales: ["SLS-01", "SLS-02", "INV-06", "SYS-02"],
   biro_jasa: ["DOK-01", "IBX-01"],
   kasir: ["IBX-01"],
 };
-const LABEL_BAWAH = { "BRD-01": "Beranda", "SLS-01": "SPK baru", "SLS-02": "Riwayat", "DOK-01": "Dokumen",
-  "SYS-11": "Setujui", "INV-06": "Unit", "SYS-02": "Konsumen", "IBX-01": "Inbox" };
+const LABEL_BAWAH = { "BRD-01": "Beranda", "SLS-01": "SPK baru", "SLS-02": "Riwayat", "DOK-01": "Dokumen", "DOK-02": "Faktur", "DOK-04": "Serahkan",
+  "SYS-11": "Setujui", "INV-06": "Unit", "SYS-02": "Konsumen", "IBX-01": "Inbox", "KAS-01": "Kas" };
 
 function gambarNavBawah(profil) {
   const semua = semuaMenu(profil.peran);
@@ -324,6 +332,12 @@ function daftarkanHalaman(profil) {
     "#/dokumen": async (w) => (await muatHalaman("dokumen", "halamanDokumen"))(w),
     "#/perusahaan": async (w) => (await muatHalaman("perusahaan", "halamanPerusahaan"))(w),
     "#/beranda": async (w) => (await muatHalaman("beranda", "halamanBeranda"))(w),
+    "#/penyerahan": async (w) => (await muatHalaman("dokumen", "halamanPenyerahan"))(w),
+    "#/kas": async (w) => (await muatHalaman("kas", "halamanKas"))(w),
+    "#/laporan-bulanan": async (w) => (await muatHalaman("bulanan", "halamanBulanan"))(w),
+    "#/stok-harga": async (w) => (await muatHalaman("stokharga", "halamanStokHarga"))(w),
+    "#/biaya-biro": async (w) => (await muatHalaman("biayabiro", "halamanBiayaBiro"))(w),
+    "#/panduan": async (w) => (await muatHalaman("panduan", "halamanPanduan"))(w),
     "#/faktur": async (w) => (await muatHalaman("faktur", "halamanFaktur"))(w),
     "#/inbox": (w) => halamanInbox(w),
     "#/pengajuan-saya": async (w) => (await muatHalaman("persetujuan", "halamanPengajuanSaya"))(w),
@@ -612,14 +626,14 @@ function selesaiMemuat() {
 let uidSesiAktif = null;
 
 // ── Auto-logout kalau tidak ada aktivitas ────────────────────────
-// 10 menit tanpa interaksi (klik, ketik, scroll, sentuh) → otomatis
+// 1 jam tanpa interaksi (klik, ketik, scroll, sentuh) → otomatis
 // keluar, supaya HP yang lupa di-logout tidak jadi celah keamanan
-// kalau ditinggal di meja/berpindah tangan. Ada peringatan 1 menit
+// kalau ditinggal di meja/berpindah tangan. Ada peringatan 2 menit
 // sebelumnya, supaya tidak tiba-tiba keluar sendiri saat lagi
 // benar-benar dipakai tapi kebetulan tangan berhenti sebentar
 // (mis. lagi baca/mikir isi form panjang).
-const BATAS_IDLE_MS = 10 * 60 * 1000;
-const PERINGATAN_SEBELUM_MS = 60 * 1000; // 1 menit sebelum logout
+const BATAS_IDLE_MS = 60 * 60 * 1000;
+const PERINGATAN_SEBELUM_MS = 2 * 60 * 1000; // 2 menit sebelum logout
 let timerIdle = null;
 let timerPeringatan = null;
 let sudahPeringatanKaliIni = false;
@@ -632,12 +646,12 @@ function resetTimerIdle() {
   timerPeringatan = setTimeout(() => {
     if (sudahPeringatanKaliIni) return;
     sudahPeringatanKaliIni = true;
-    kabar("Tidak ada aktivitas — akan keluar otomatis dalam 1 menit " +
+    kabar("Tidak ada aktivitas — akan keluar otomatis dalam 2 menit " +
       "kalau tidak ada gerakan lagi.", "rem");
   }, BATAS_IDLE_MS - PERINGATAN_SEBELUM_MS);
   timerIdle = setTimeout(async () => {
     await keluar();
-    kabar("Anda keluar otomatis karena tidak ada aktivitas selama 10 menit.", "rem");
+    kabar("Anda keluar otomatis karena tidak ada aktivitas selama 1 jam.", "rem");
   }, BATAS_IDLE_MS);
 }
 
@@ -654,6 +668,7 @@ function hentikanTimerIdle() {
   timerIdle = null;
 }
 
+pasangTema();
 pantauSesi(
   async (profil) => {
     selesaiMemuat();

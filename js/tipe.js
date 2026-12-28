@@ -6,14 +6,14 @@
 import {
   dbase, collection, doc, getDoc, getDocs, setDoc, deleteDoc, writeBatch, deleteField, query, where, limit,
   orderBy, serverTimestamp, catat, tandaBaru,
-} from "./db.js?v=4.1.0";
-import { bolehAkses, sesi, konfirmasiPassword } from "./auth.js?v=4.1.0";
-import { konfirmasi, tanya, beritahu } from "./dialog.js?v=4.1.0";
-import { MEREK_UTAMA } from "./config.js?v=4.1.0";
-import { muatSaranTipe, muatSaranWarna } from "./referensi.js?v=4.1.0";
+} from "./db.js?v=5.2.1";
+import { bolehAkses, sesi, konfirmasiPassword } from "./auth.js?v=5.2.1";
+import { konfirmasi, tanya, beritahu } from "./dialog.js?v=5.2.1";
+import { MEREK_UTAMA } from "./config.js?v=5.2.1";
+import { muatSaranTipe, muatSaranWarna } from "./referensi.js?v=5.2.1";
 import {
   rupiah, aman, kabar, pasangFormatUang, bacaAngka,
-} from "./ui.js?v=4.1.0";
+} from "./ui.js?v=5.2.1";
 
 let cache = [];
 
@@ -308,6 +308,7 @@ export async function halamanTipe(wadah, hanyaLihat = false) {
     tampilkanTersaring();
   }
 
+  let biayaLama = {}; // rincian biaya sebelum diubah, untuk riwayat harga
   let sedangDiubah = null; // referensi tipe yang lagi diedit, dipakai bareng oleh bukaForm() & simpan()
 
   async function bukaForm(t) {
@@ -339,6 +340,7 @@ export async function halamanTipe(wadah, hanyaLihat = false) {
         return;
       }
     }
+    biayaLama = Object.fromEntries(KOLOM_BIAYA.map((k) => [k, Number(biaya[k]) || 0]));
     formEl.innerHTML = formTipe({ ...(t || {}), ...biaya }, saranTipe, saranWarna, superadmin);
     const dasarOtr = Math.max((t?.hargaOtr || 0) - (t?.bbn || 0), 0);
     const offroad = formEl.querySelector("#t-offroad");
@@ -357,6 +359,7 @@ export async function halamanTipe(wadah, hanyaLihat = false) {
       otr.value = ((superadmin ? bacaAngka(offroad) : dasarOtr) + bacaAngka(bbn)).toLocaleString("id-ID");
     }
     bbn.addEventListener("input", hitungOtr);
+    if (t && !bolehAkses("harga.ubah")) bbn.readOnly = true;
 
     // Offroad cuma bisa dihitung ulang kalau elemen-elemen biaya
     // internal itu ADA di form ini (artinya yang buka Owner) — Admin
@@ -423,6 +426,16 @@ export async function halamanTipe(wadah, hanyaLihat = false) {
       const batch = writeBatch(dbase);
       batch.set(ref, data, { merge: true });
       if (biaya) batch.set(refBiaya(ref.id), biaya);
+      // Riwayat harga. Harga jual terbaca Admin; rincian modal hanya Superadmin.
+      if ((lama.hargaOtr || 0) !== data.hargaOtr || (lama.bbn || 0) !== bbn) {
+        batch.set(doc(collection(dbase, "harga_riwayat")), { tipeId: ref.id, tipeNama: `${merek} ${tipe} ${data.varian}`.trim(),
+          otrLama: id ? lama.hargaOtr || 0 : null, otrBaru: data.hargaOtr, bbnLama: id ? lama.bbn || 0 : null, bbnBaru: bbn,
+          olehNama: sesi.nama, ...tandaBaru() });
+      }
+      if (biaya && KOLOM_BIAYA.some((k) => (biayaLama[k] || 0) !== biaya[k])) {
+        batch.set(doc(collection(dbase, "tipe_motor", ref.id, "rahasia")), { riwayat: true, ...biaya, lama: biayaLama,
+          olehNama: sesi.nama, pada: serverTimestamp() });
+      }
       await batch.commit();
       await catat(id ? "tipe_diubah" : "tipe_ditambah", {
         koleksi: "tipe_motor", docId: ref.id,

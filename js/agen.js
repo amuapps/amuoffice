@@ -9,9 +9,10 @@
 import {
   dbase, collection, doc, getDocs, setDoc, updateDoc, query, orderBy, where,
   serverTimestamp, catat, tandaBaru,
-} from "./db.js?v=4.1.0";
-import { bolehAkses } from "./auth.js?v=4.1.0";
-import { aman, kabar, rupiah, tanggal, pasangHurufBesar, kunciHari } from "./ui.js?v=4.1.0";
+} from "./db.js?v=5.2.1";
+import { panelBayarKeluar } from "./bayar.js?v=5.2.1";
+import { bolehAkses } from "./auth.js?v=5.2.1";
+import { aman, kabar, rupiah, tanggal, pasangHurufBesar, kunciHari } from "./ui.js?v=5.2.1";
 
 let cache = [];
 
@@ -166,29 +167,10 @@ function kartuFeeSpk(t) {
         ${t.feeAgenCatatan ? `<div><dt>Catatan</dt><dd>${aman(t.feeAgenCatatan)}</dd></div>` : ""}
       ` : ""}
     </dl>
-    ${!dibayar ? `<div data-wadah-bayar-fee="${t.id}"></div>
-      <button class="tombol tombol--kecil" data-tandai-bayar="${t.id}">
+    ${!dibayar ? `<button class="tombol tombol--kecil" data-tandai-bayar="${t.id}">
         Tandai Sudah Dibayar</button>` : ""}
   </article>`;
 }
-
-function formBayarFee(id) {
-  return `<form id="form-bayar-${id}" class="form" style="margin-top:8px">
-    <label class="label label--gelap" for="bf-tanggal-${id}">Tanggal dibayar</label>
-    <input class="isian isian--terang" id="bf-tanggal-${id}" type="date"
-           value="${kunciHari()}">
-    <label class="label label--gelap" for="bf-bank-${id}">Via Bank</label>
-    <input class="isian isian--terang" id="bf-bank-${id}" placeholder="mis. Transfer BCA">
-    <label class="label label--gelap" for="bf-catatan-${id}">Catatan (opsional)</label>
-    <input class="isian isian--terang" id="bf-catatan-${id}" placeholder="No. referensi transfer, dsb.">
-    <div class="aksi">
-      <button class="tombol tombol--kecil tombol--isi" type="submit">Simpan</button>
-      <button class="tombol tombol--sunyi tombol--gelap" type="button"
-              id="batal-bayar-${id}">Batal</button>
-    </div>
-  </form>`;
-}
-
 
 export async function halamanAgen(wadah) {
   const bisaUbah = bolehAkses("kelola.pengguna"); // owner-only, sama seperti Pengguna
@@ -258,48 +240,25 @@ export async function halamanAgen(wadah) {
         : `<p class="hampa" style="margin-top:8px">Belum ada SPK yang
            membawa agen ini.</p>`;
       wadahDetail.querySelectorAll("[data-tandai-bayar]").forEach((b) =>
-        b.addEventListener("click", () => {
-          const target = wadahDetail.querySelector(
-            `[data-wadah-bayar-fee="${b.dataset.tandaiBayar}"]`);
-          bukaFormBayar(target, b.dataset.tandaiBayar, agenId);
-        }));
+        b.addEventListener("click", () => bayarFee(daftar.find((t) => t.id === b.dataset.tandaiBayar), agenId)));
     } catch (err) {
       wadahDetail.innerHTML = `<p class="hampa">Gagal memuat: ${aman(err.message)}</p>`;
     }
   }
 
-  function bukaFormBayar(target, transaksiId, agenId) {
-    target.innerHTML = formBayarFee(transaksiId);
-    target.querySelector(`#batal-bayar-${transaksiId}`)
-      .addEventListener("click", () => (target.innerHTML = ""));
-    target.querySelector(`#form-bayar-${transaksiId}`)
-      .addEventListener("submit", async (e) => {
-        e.preventDefault();
-        const tgl = target.querySelector(`#bf-tanggal-${transaksiId}`).value;
-        const bank = target.querySelector(`#bf-bank-${transaksiId}`).value.trim();
-        const catatan = target.querySelector(`#bf-catatan-${transaksiId}`).value.trim();
-        if (!tgl || !bank) {
-          kabar("Tanggal dan Bank wajib diisi.", "rem");
-          return;
-        }
-        try {
-          await updateDoc(doc(dbase, "transaksi", transaksiId), {
-            feeAgenStatus: "sudah_dibayar",
-            feeAgenTanggalBayar: tgl,
-            feeAgenBank: bank,
-            feeAgenCatatan: catatan,
-          });
-          await catat("fee_agen_dibayar", {
-            koleksi: "transaksi", docId: transaksiId, ringkas: `${bank} · ${tgl}`,
-          });
-          kabar("Fee agen ditandai sudah dibayar.", "netral");
-          const wadahDetail = daftarEl.querySelector(`[data-wadah-detail="${agenId}"]`);
-          wadahDetail.dataset.terbuka = "0";
-          await bukaDetail(agenId);
-        } catch (err) {
-          kabar("Gagal menyimpan: " + err.message, "rem");
-        }
-      });
+  function bayarFee(t, agenId) {
+    panelBayarKeluar({
+      judul: "Bayar fee agen", sub: `${t.agenNama || agenDari(agenId)?.nama || "-"} · ${t.spkNo}`,
+      jumlah: t.feeAgen || 0, kategori: "Fee agen", sumber: "agen",
+      refIds: [t.id], refNo: t.spkNo, pihak: t.agenNama || agenDari(agenId)?.nama || "", aksi: "fee_agen_dibayar",
+      tulis: (trx, i) => trx.update(doc(dbase, "transaksi", t.id), {
+        feeAgenStatus: "sudah_dibayar", feeAgenTanggalBayar: i.tanggal,
+        feeAgenBank: i.akun.nama, feeAgenCatatan: i.catatan }),
+      async selesai() {
+        daftarEl.querySelector(`[data-wadah-detail="${agenId}"]`).dataset.terbuka = "0";
+        await bukaDetail(agenId);
+      },
+    });
   }
 
   function buka(a) {

@@ -4,17 +4,18 @@
 // masuk ke SPK begitu Owner klik Setujui — sebelum itu, SPK-nya
 // tidak berubah sama sekali.
 
+import { panelBatalSpk } from "./batalspk.js?v=5.2.1";
 import {
   dbase, doc, collection, getDoc, getDocs, updateDoc, query, where,
   writeBatch, catat, sertakanLog, serverTimestamp, increment,
-} from "./db.js?v=4.1.0";
-import { bolehAkses, sesi } from "./auth.js?v=4.1.0";
-import { simpanPelangganOtomatis } from "./pelanggan.js?v=4.1.0";
-import { terapkanPerubahanUnit } from "./stok.js?v=4.1.0";
-import { hitungTotalDibayar, hargaEfektif } from "./cetak.js?v=4.1.0";
-import { buatNotifikasi } from "./notifikasi.js?v=4.1.0";
-import { konfirmasi } from "./dialog.js?v=4.1.0";
-import { aman, kabar, tanggalJam, namaTampilan } from "./ui.js?v=4.1.0";
+} from "./db.js?v=5.2.1";
+import { bolehAkses, sesi } from "./auth.js?v=5.2.1";
+import { simpanPelangganOtomatis } from "./pelanggan.js?v=5.2.1";
+import { terapkanPerubahanUnit } from "./stok.js?v=5.2.1";
+import { hitungTotalDibayar, hargaEfektif } from "./cetak.js?v=5.2.1";
+import { buatNotifikasi } from "./notifikasi.js?v=5.2.1";
+import { konfirmasi } from "./dialog.js?v=5.2.1";
+import { aman, kabar, tanggalJam, namaTampilan } from "./ui.js?v=5.2.1";
 
 const LABEL_JENIS = {
   pelanggan_spk: "Perubahan Data Pembeli/Pemakai",
@@ -105,6 +106,23 @@ export async function halamanPersetujuan(wadah) {
     // Cukup satu kali "Setujui" (tanpa password): siapa yang menyetujui
     // tetap tercatat di Log Aktivitas, dan hanya Owner yang diizinkan
     // server (firestore.rules → pengajuan).
+    // Pembatalan SPK punya panel sendiri: uang muka yang dikembalikan
+    // ditentukan di sini dan langsung masuk buku kas.
+    if (p.jenis === "batal_spk") {
+      try {
+        const snap = await getDoc(doc(dbase, "transaksi", p.transaksiId));
+        if (!snap.exists()) throw new Error("SPK ini sudah tidak ada.");
+        if (snap.data().status === "batal") throw new Error("SPK ini sudah dibatalkan. Tolak saja pengajuannya.");
+        await panelBatalSpk({ id: p.transaksiId, ...snap.data() }, { alasan: p.dataBaru?.alasan || "", pengajuan: p,
+          async selesai() {
+            kabar(`Pembatalan ${label} disetujui.`, "netral");
+            await buatNotifikasi(p.diajukanOlehUid, "Pengajuan Disetujui",
+              `Pembatalan SPK ${label} sudah disetujui Owner.`, "#/laporan");
+            await muat();
+          } });
+      } catch (err) { kabar("Gagal menyetujui: " + err.message, "rem"); }
+      return;
+    }
     const jadi = await konfirmasi({
       judul: "Setujui pengajuan?",
       pesan: `${aman(LABEL_JENIS[p.jenis] || p.jenis)} untuk <b>${aman(label)}</b>, ` +
@@ -127,45 +145,6 @@ export async function halamanPersetujuan(wadah) {
           koleksi: "units", docId: p.unitId,
           ringkas: p.dataBaru?.noRangka || "-",
         });
-      } else if (p.jenis === "batal_spk") {
-        // Cek ulang statusnya SAAT INI (bisa saja berubah sejak
-        // pengajuan dikirim, mis. sudah keburu dibayar lunas) —
-        // jangan cuma percaya kondisi waktu diajukan dulu.
-        const snapTrx = await getDoc(doc(dbase, "transaksi", p.transaksiId));
-        if (!snapTrx.exists()) throw new Error("SPK ini sudah tidak ada.");
-        const trx = { id: p.transaksiId, ...snapTrx.data() };
-        if (trx.status === "batal") throw new Error("SPK ini sudah dibatalkan.");
-        const totalDibayar = hitungTotalDibayar(trx);
-        const lunas = hargaEfektif(trx) > 0 && totalDibayar >= hargaEfektif(trx);
-        if (lunas) {
-          throw new Error("SPK ini sudah Lunas sejak pengajuan dikirim — " +
-            "tidak bisa dibatalkan lewat sistem lagi.");
-        }
-
-        const batch = writeBatch(dbase);
-        batch.update(doc(dbase, "transaksi", p.transaksiId), {
-          status: "batal",
-          alasanBatal: p.dataBaru?.alasan || "-",
-          dibatalkanPada: serverTimestamp(),
-          dibatalkanOleh: sesi.uid,
-        });
-        if (trx.unitId) {
-          const snapUnit = await getDoc(doc(dbase, "units", trx.unitId));
-          if (snapUnit.exists() && snapUnit.data().status === "booked") {
-            batch.update(doc(dbase, "units", trx.unitId), {
-              status: "ready", spkId: null,
-            });
-            batch.update(doc(dbase, "tipe_motor", trx.tipeId), {
-              jumlahReady: increment(1),
-            });
-          }
-        }
-        batch.update(doc(dbase, "pengajuan", p.id), { status: "disetujui" });
-        sertakanLog(batch, "spk_dibatalkan", {
-          koleksi: "transaksi", docId: p.transaksiId,
-          ringkas: `${p.spkNo} · ${p.dataBaru?.alasan || "-"}`,
-        });
-        await batch.commit();
       } else {
         const batch = writeBatch(dbase);
         const snapSpk = await getDoc(doc(dbase, "transaksi", p.transaksiId));

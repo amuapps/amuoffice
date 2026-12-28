@@ -3,7 +3,7 @@ rules_version = '2';
 // Keamanan sistem ini sepenuhnya ada di file ini, bukan di
 // JavaScript. Kode di browser bisa dibaca dan diubah siapa saja.
 //
-// VERSI 4.1.0. File di repo TIDAK otomatis aktif: setiap kali berubah,
+// VERSI 5.2.1. File di repo TIDAK otomatis aktif: setiap kali berubah,
 // tempel ke Firebase Console → Firestore Database → Rules → Publish.
 // Koleksi yang tidak disebut di sini otomatis ditolak (aturan terakhir).
 
@@ -30,6 +30,16 @@ service cloud.firestore {
     // konsumen, unit, dan harga tidak boleh terbuka untuk pihak luar.
     function karyawan() {
       return aktif() && peranSaya() != 'biro_jasa';
+    }
+    // Wewenang per tindakan yang dicabut Superadmin lewat Panel Akses
+    // (daftarnya di js/izin.js). Superadmin sendiri tidak terpengaruh.
+    function dicabut(izin) {
+      return exists(/databases/$(database)/documents/pengaturan/akses_kustom) &&
+        izin in get(/databases/$(database)/documents/pengaturan/akses_kustom).data
+          .get('cabut', {}).get(peranSaya(), []);
+    }
+    function bisa(daftar, izin) {
+      return salahSatu(['owner']) || (salahSatu(daftar) && !dicabut(izin));
     }
     function berubah() {
       return request.resource.data.diff(resource.data).affectedKeys();
@@ -79,12 +89,15 @@ service cloud.firestore {
       allow delete: if salahSatu(['owner']);
       // Field biaya (harga modal) tidak boleh ditulis di sini: dokumen
       // ini dibaca semua karyawan. Tempatnya di subkoleksi rahasia.
-      allow create: if salahSatu(['owner', 'admin']) &&
+      allow create: if bisa(['admin'], 'stok.ubah') &&
         !request.resource.data.keys().hasAny(
           ['hargaTebusTipe', 'biayaKirim', 'aksesoris', 'lainLain', 'hargaOffroad']);
       allow update: if salahSatu(['owner']) ||
         (salahSatu(['admin']) && !berubah().hasAny(
-          ['hargaTebusTipe', 'biayaKirim', 'aksesoris', 'lainLain', 'hargaOffroad'])) ||
+          ['hargaTebusTipe', 'biayaKirim', 'aksesoris', 'lainLain', 'hargaOffroad']) &&
+          (berubah().hasOnly(['jumlahReady']) ||
+           (!dicabut('stok.ubah') &&
+            (!berubah().hasAny(['bbn', 'hargaOtr']) || !dicabut('harga.ubah'))))) ||
         (salahSatu(['sales']) && berubah().hasOnly(['jumlahReady']));
 
       match /rahasia/{doc} {
@@ -109,8 +122,8 @@ service cloud.firestore {
       // sekali (mengunci unit saat bikin SPK / melepasnya saat
       // ganti unit di form edit). Field lain (noRangka, noMesin,
       // hargaOtr, tipeId, dst) TERTUTUP buat sales di level server.
-      allow write: if salahSatu(['owner', 'admin']) ||
-        (salahSatu(['sales']) &&
+      allow write: if bisa(['admin'], 'stok.ubah') ||
+        (salahSatu(['admin', 'sales']) &&
          request.resource.data.diff(resource.data).affectedKeys()
            .hasOnly(['status', 'spkId']));
 
@@ -129,7 +142,7 @@ service cloud.firestore {
     // ── Pelanggan ─────────────────────────────────────────
     // Data tindak lanjut: nama, telepon, NIK, riwayat pembelian.
     match /pelanggan/{id} {
-      allow read:  if karyawan();
+      allow read:  if karyawan() && peranSaya() != 'admin_stnk';
       allow write: if salahSatu(['owner', 'admin', 'sales']);
     }
 
@@ -165,7 +178,7 @@ service cloud.firestore {
     // Riwayat transfer tidak boleh dihapus — jejak serah terima.
     match /transfer_unit/{id} {
       allow read:           if salahSatu(['owner', 'admin']);
-      allow create, update: if salahSatu(['owner', 'admin']);
+      allow create, update: if bisa(['admin'], 'stok.ubah');
       allow delete:         if false;
     }
 
@@ -180,7 +193,7 @@ service cloud.firestore {
     match /biro_jasa/{id} {
       // Admin perlu membaca daftarnya untuk memilih biro saat
       // menyerahkan berkas. Mengubah tetap khusus Owner.
-      allow read:  if salahSatu(['owner', 'admin']);
+      allow read:  if salahSatu(['owner', 'admin', 'admin_stnk']);
       allow write: if salahSatu(['owner']);
     }
 
@@ -210,10 +223,31 @@ service cloud.firestore {
           (request.resource.data.bpkbKeluarKe == 'konsumen' &&
            !('kredit' in spk().caraBayar) && spk().statusBayar == 'lunas');
       }
-      allow read: if salahSatu(['owner', 'admin']) || milikBiro();
-      allow create: if salahSatu(['owner', 'admin']) &&
-        request.resource.data.get('bpkbStatus', 'belum') == 'belum';
-      allow update: if (salahSatu(['owner', 'admin']) && bpkbSah()) ||
+      allow read: if salahSatu(['owner', 'admin', 'admin_stnk']) || milikBiro();
+      allow create: if request.resource.data.get('bpkbStatus', 'belum') == 'belum' &&
+        (salahSatu(['owner', 'admin']) ||
+         (salahSatu(['admin_stnk']) &&
+          !request.resource.data.keys().hasAny(['motorStatus', 'biayaBiro', 'biayaBiroStatus'])));
+      // Admin: biaya biro dan faktur punya wewenang sendiri.
+      function adminBoleh() {
+        return salahSatu(['owner']) || (salahSatu(['admin']) &&
+          (!berubah().hasAny(['biayaBiro', 'biayaBiroStatus']) || !dicabut('biro.bayar')) &&
+          (!dicabut('dokumen.serah') || !berubah().hasAny(['berkasStatus', 'stnkStatus',
+            'platStatus', 'bpkbStatus', 'motorStatus', 'biroJasaId'])) &&
+          (!dicabut('faktur.terima') || !berubah().hasAny(['fakturDiterimaPada', 'fakturNo'])));
+      }
+      // Admin STNK: faktur masuk, berkas, STNK, plat, BPKB. Serah motor,
+      // biaya biro, dan pengajuan faktur bukan bagiannya.
+      function stnkBoleh() {
+        return salahSatu(['admin_stnk']) &&
+          !berubah().hasAny(['motorStatus', 'motorKeluarPada', 'motorKeluarNama', 'motorKeluarBastId',
+            'biayaBiro', 'biayaBiroStatus', 'biayaBiroTanggal', 'biayaBiroAkun', 'biayaBiroNoKas',
+            'fakturDiajukanPada']) &&
+          (!dicabut('dokumen.serah') || !berubah().hasAny(['berkasStatus', 'stnkStatus',
+            'platStatus', 'bpkbStatus', 'biroJasaId'])) &&
+          (!dicabut('faktur.terima') || !berubah().hasAny(['fakturDiterimaPada', 'fakturNo']));
+      }
+      allow update: if ((adminBoleh() || stnkBoleh()) && bpkbSah()) ||
         (milikBiro() &&
          berubah().hasOnly([
            'berkasStatus', 'berkasDikonfirmasiPada', 'berkasDikonfirmasiOleh',
@@ -241,9 +275,10 @@ service cloud.firestore {
       function bastBiro(data) {
         return salahSatu(['biro_jasa']) && data.biroJasaId == profil().biroJasaId;
       }
-      allow read: if salahSatu(['owner', 'admin']) || bastBiro(resource.data);
+      allow read: if salahSatu(['owner', 'admin', 'admin_stnk']) || bastBiro(resource.data);
       allow create: if request.resource.data.dibuatOleh == request.auth.uid &&
-        (salahSatu(['owner', 'admin']) ||
+        ((bisa(['admin', 'admin_stnk'], 'dokumen.serah') &&
+          (request.resource.data.arah != 'motor_konsumen' || peranSaya() != 'admin_stnk')) ||
          (bastBiro(request.resource.data) &&
           ((request.resource.data.arah == 'biro_admin' && request.resource.data.status == 'menunggu') ||
            (request.resource.data.arah == 'admin_biro' &&
@@ -253,7 +288,7 @@ service cloud.firestore {
            'diterimaPada', 'diterimaOleh', 'diterimaOlehNama', 'alasanBatal',
            'dibatalkanPada', 'dibatalkanOleh', 'dibatalkanOlehNama']) &&
         ((resource.data.status == 'menunggu' &&
-          (salahSatu(['owner', 'admin']) ||
+          (bisa(['admin', 'admin_stnk'], 'dokumen.serah') ||
            (bastBiro(resource.data) &&
             ((resource.data.arah == 'admin_biro' && request.resource.data.status in ['diterima', 'ditolak']) ||
              (resource.data.arah == 'biro_admin' && request.resource.data.status == 'dibatalkan'))))) ||
@@ -282,7 +317,7 @@ service cloud.firestore {
       // Owner) — jadi bisa dilewati lewat DevTools/API langsung.
       // dibuatOlehUid juga wajib sama dengan uid yang benar-benar
       // login, supaya jejak audit tidak bisa dipalsukan.
-      allow create: if salahSatu(['owner', 'admin', 'sales']) &&
+      allow create: if bisa(['admin', 'sales'], 'spk.buat') &&
         request.resource.data.dibuatOlehUid == request.auth.uid &&
         (peranSaya() == 'owner' ||
          request.resource.data.salesUid == request.auth.uid);
@@ -290,10 +325,9 @@ service cloud.firestore {
       // kredit, diskon, cashback, dst — lewat form "Ubah" khusus
       // Owner). Admin tambahan boleh menandai Cashback sudah
       // dibayar (sama seperti Fee Agen — Owner & Admin yang urus
-      // pembayaran ke pihak luar). Sales HANYA boleh menyentuh
-      // field pencatatan pembayaran/kuitansi (satu-satunya alur
-      // updateDoc yang mereka pakai secara sah — lihat
-      // mintaCetakKuitansi di cetak.js). Field lain (unitId,
+      // pembayaran ke pihak luar). Sales tidak bisa
+      // mengubah SPK sama sekali: pembayaran hanya lewat Admin dan
+      // Superadmin, dan masuk buku kas. Field lain (unitId,
       // hargaOtr, caraBayar, kredit, diskon, cashback, salesUid,
       // pembeli, dst) TERTUTUP buat Admin/Sales di level server,
       // bukan cuma disembunyikan di form.
@@ -306,14 +340,12 @@ service cloud.firestore {
            'cashbackDibayarStatus', 'cashbackTanggalBayar',
            'cashbackBank', 'cashbackCatatan',
            'biroJasaId', 'biroJasaNama',
-         ])) ||
-        (salahSatu(['sales']) &&
-         resource.data.salesUid == request.auth.uid &&
-         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-           'riwayatBayar', 'totalDibayar', 'statusBayar',
-           'kuitansiTercetak', 'kuitansiNo', 'kuitansiKode',
-           'kuitansiTercetakPada',
-         ]));
+         ]) &&
+         (!dicabut('cetak.dokumen') || !berubah().hasAny([
+           'riwayatBayar', 'totalDibayar', 'kuitansiTercetak']))) ||
+        // Admin STNK: hanya mencatat biro mana yang mengurus SPK ini.
+        (bisa(['admin_stnk'], 'dokumen.serah') &&
+         berubah().hasOnly(['biroJasaId', 'biroJasaNama']));
       allow delete: if salahSatu(['owner']); // "Hapus SPK Permanen" — Owner-only, lihat laporan.js
     }
 
@@ -331,7 +363,7 @@ service cloud.firestore {
     // ini yang membuat alur persetujuan benar-benar berarti, bukan
     // cuma formalitas di tampilan saja.
     match /pengajuan/{id} {
-      allow read:   if karyawan();
+      allow read:   if karyawan() && peranSaya() != 'admin_stnk';
       allow create: if salahSatu(['owner', 'admin', 'sales']);
       allow update: if salahSatu(['owner']);
       allow delete: if false;
@@ -353,6 +385,55 @@ service cloud.firestore {
       allow read, update: if aktif() && resource.data.untukUid == request.auth.uid;
       allow create: if aktif();
       allow delete: if false;
+    }
+
+    // ── Buku kas (Admin & Superadmin) ───────────────────────
+    // Tidak ada yang bisa dihapus. Yang salah dibatalkan dan tetap
+    // terlihat; jumlah, akun, dan tanggalnya tidak bisa diubah.
+    match /kas/{id} {
+      allow read: if salahSatu(['owner', 'admin']);
+      allow create: if salahSatu(['owner', 'admin']) &&
+        request.resource.data.dibuatOleh == request.auth.uid &&
+        request.resource.data.status == 'sah' && request.resource.data.jumlah > 0 &&
+        request.resource.data.tanggal >= '2027-01-01' &&
+        (!(request.resource.data.sumber in ['manual', 'pindah']) || bisa(['admin'], 'kas.input')) &&
+        (request.resource.data.sumber != 'biro' || bisa(['admin'], 'biro.bayar')) &&
+        (request.resource.data.sumber != 'pembayaran' || bisa(['admin'], 'cetak.dokumen')) &&
+        (!(request.resource.data.kategori in ['Pembayaran ke main dealer', 'Penarikan pemilik']) ||
+         salahSatu(['owner']));
+      allow update: if bisa(['admin'], 'kas.batal') && resource.data.status == 'sah' &&
+        request.resource.data.status == 'batal' &&
+        berubah().hasOnly(['status', 'alasanBatal', 'dibatalkanOleh', 'dibatalkanOlehNama', 'dibatalkanPada']);
+      allow delete: if false;
+    }
+    match /kas_bulan/{bulan} {
+      allow read: if salahSatu(['owner', 'admin']);
+      allow create, update: if salahSatu(['owner', 'admin']);
+      allow delete: if false;
+    }
+    // Saldo awal: Admin mengisi sekali, mengubahnya hanya Superadmin.
+    match /kas_saldo/{akun} {
+      allow read: if salahSatu(['owner', 'admin']);
+      allow create: if bisa(['admin'], 'kas.input');
+      allow update: if salahSatu(['owner']);
+      allow delete: if false;
+    }
+    match /kas_tutup/{tanggal} {
+      allow read: if salahSatu(['owner', 'admin']);
+      allow create, update: if bisa(['admin'], 'kas.input');
+      allow delete: if false;
+    }
+
+    // ── Stok opname & riwayat harga: arsip, tidak bisa diubah ──
+    match /opname/{id} {
+      allow read: if salahSatu(['owner', 'admin']);
+      allow create: if bisa(['admin'], 'opname.buat');
+      allow update, delete: if false;
+    }
+    match /harga_riwayat/{id} {
+      allow read: if salahSatu(['owner', 'admin']);
+      allow create: if bisa(['admin'], 'harga.ubah');
+      allow update, delete: if false;
     }
 
     // Apa pun yang tidak disebut di atas: ditolak.

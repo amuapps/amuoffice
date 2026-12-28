@@ -2,9 +2,9 @@
 // Menambah peran baru cukup menambah satu blok di bawah,
 // tanpa menyentuh kode fitur yang sudah jalan.
 
-import { labelItem, labelGrup } from "./label.js?v=4.1.0";
-import { daftarKodeUntuk } from "./akses.js?v=4.1.0";
-import { dbase, doc, getDoc } from "./db.js?v=4.1.0";
+import { labelItem, labelGrup } from "./label.js?v=5.2.1";
+import { daftarKodeUntuk, dicabut } from "./akses.js?v=5.2.1";
+import { dbase, doc, getDoc } from "./db.js?v=5.2.1";
 
 // ── Batas diskon MENYELURUH (diinput manual oleh Owner) ─────────
 // Disimpan di /pengaturan/diskon { batas: <angka> | null }.
@@ -41,6 +41,7 @@ export function setBatasDiskonGlobal(nilai) {
 //   berkas.lihat      → foto KTP/KK pengajuan leasing
 //   agen.lihat        → nominal fee agen
 //   kelola.pengguna   ekspor   log.lihat
+// Yang bisa dicabut Superadmin per peran ada di izin.js.
 
 // TAHAP MASTER DATA: menu sengaja dipangkas sampai hanya modul
 // yang sungguh punya halaman (Tipe Motor, Stok/Unit, Pelanggan,
@@ -76,6 +77,7 @@ const BERANDA = { grup: "Beranda", butir: [
 const INVENTORY = { grup: "Inventory", butir: [
   { label: "Data Unit", rute: "#/stok", kode: "INV-06" },
   { label: "Transfer Unit", rute: "#/transfer", kode: "INV-07" },
+  { label: "Stok & Harga", rute: "#/stok-harga", kode: "INV-08" },
 ]};
 
 const KATALOG_SAJA = { grup: "Inventory", butir: [
@@ -91,10 +93,28 @@ const BERKAS_BIRO = { grup: "Dokumen", butir: [
 const DOKUMEN_LENGKAP = { grup: "Dokumen", butir: [
   { label: "Pengajuan Faktur", rute: "#/faktur", kode: "DOK-02" },
   { label: "Biro Jasa & Dokumen", rute: "#/dokumen", kode: "DOK-01" },
+  { label: "Penyerahan ke Konsumen", rute: "#/penyerahan", kode: "DOK-04" },
+  { label: "Biaya Biro Jasa", rute: "#/biaya-biro", kode: "DOK-03" },
+]};
+
+// Admin STNK: hanya faktur masuk, urusan Biro Jasa, dan penyerahan dokumen.
+const DOKUMEN_STNK = { grup: "Dokumen", butir: [
+  { label: "Faktur Masuk", rute: "#/faktur", kode: "DOK-02" },
+  { label: "Biro Jasa & Dokumen", rute: "#/dokumen", kode: "DOK-01" },
+  { label: "Penyerahan ke Konsumen", rute: "#/penyerahan", kode: "DOK-04" },
+]};
+
+const KEUANGAN = { grup: "Keuangan & Laporan", butir: [
+  { label: "Buku Kas", rute: "#/kas", kode: "KAS-01" },
+  { label: "Laporan Bulanan", rute: "#/laporan-bulanan", kode: "RPT-01" },
+]};
+
+const BANTUAN = { grup: "Bantuan", butir: [
+  { label: "Panduan Penggunaan", rute: "#/panduan", kode: "PND-01" },
 ]};
 
 const DASHBOARD = { grup: "Dashboard", butir: [
-  { label: "Dashboard Penjualan", rute: "#/dashboard", kode: "DSH-01" },
+  { label: "Dashboard & Laba", rute: "#/dashboard", kode: "DSH-01" },
 ]};
 
 const INBOX = { grup: "Inbox", butir: [
@@ -130,7 +150,7 @@ export const PERAN = {
   owner: {
     label: "Superadmin (Owner)", kode: "OWN", warna: "sein",
     beranda: "#/dashboard", batasDiskon: null, izin: ["*"],
-    menu: [BERANDA, DASHBOARD, INBOX, SALES, INVENTORY, DOKUMEN_LENGKAP, MASTER_DATA, SISTEM_LENGKAP],
+    menu: [BERANDA, DASHBOARD, INBOX, SALES, INVENTORY, DOKUMEN_LENGKAP, KEUANGAN, MASTER_DATA, SISTEM_LENGKAP, BANTUAN],
   },
 
   admin: {
@@ -138,27 +158,36 @@ export const PERAN = {
     beranda: "#/beranda", batasDiskon: 500000,
     izin: [
       "stok.lihat", "stok.ubah", "spk.buat", "spk.lihat", "cetak.dokumen",
-      "kas.lihat", "kas.input", "berkas.lihat", "ekspor",
+      "kas.lihat", "kas.input", "kas.batal", "harga.ubah", "opname.buat",
+      "dokumen.serah", "motor.serah", "faktur.terima", "biro.bayar", "berkas.lihat", "ekspor",
       "agen.lihat", "dokumen.lihat", "dokumen.konfirmasi",
     ],
     // Admin tidak diberi izin kelola.pengguna, jadi menu Pengguna
     // tidak ditampilkan untuk peran ini.
-    menu: [BERANDA, INBOX, SALES, INVENTORY, DOKUMEN_LENGKAP, MASTER_ADMIN, SISTEM_PELANGGAN_SAJA],
+    menu: [BERANDA, INBOX, SALES, INVENTORY, DOKUMEN_LENGKAP, KEUANGAN, MASTER_ADMIN, SISTEM_PELANGGAN_SAJA, BANTUAN],
+  },
+
+  admin_stnk: {
+    label: "Admin STNK", kode: "STN", warna: "netral",
+    beranda: "#/beranda", batasDiskon: 0,
+    // Tidak ada izin harga, pembayaran, kas, stok, atau serah motor.
+    izin: ["dokumen.lihat", "dokumen.serah", "faktur.terima"],
+    menu: [BERANDA, INBOX_SAJA, DOKUMEN_STNK, BANTUAN],
   },
 
   sales: {
     label: "Sales", kode: "SLS", warna: "sein",
     beranda: "#/spk", batasDiskon: 200000,
     izin: ["stok.lihat", "spk.buat", "spk.lihat"],
-    menu: [INBOX, SALES, KATALOG_SAJA, SISTEM_PELANGGAN_SAJA],
+    menu: [INBOX, SALES, KATALOG_SAJA, SISTEM_PELANGGAN_SAJA, BANTUAN],
   },
 
   kasir: {
     label: "Kasir", kode: "KAS", warna: "netral",
     beranda: "#/inbox", batasDiskon: 0,
-    izin: ["spk.lihat", "kas.input", "kas.lihat", "agen.lihat"],
+    izin: ["spk.lihat", "agen.lihat"],
     // Belum ada modul kasir yang aktif di tahap ini.
-    menu: [INBOX],
+    menu: [INBOX, BANTUAN],
   },
 
   biro_jasa: {
@@ -168,7 +197,7 @@ export const PERAN = {
     // untuk SPK yang ditugaskan ke mereka (ditegakkan juga di
     // firestore.rules, bukan cuma disembunyikan di tampilan).
     izin: ["dokumen.lihat", "dokumen.konfirmasi"],
-    menu: [BERKAS_BIRO, INBOX_SAJA],
+    menu: [BERKAS_BIRO, INBOX_SAJA, BANTUAN],
   },
 };
 
@@ -191,7 +220,7 @@ export function menuBerlabel(peran) {
         // perlu dibatasi per peran. Ini juga menjaga menu baru
         // semacam ini tidak ikut ketutup kalau perannya sudah
         // pernah dikustomisasi SEBELUM menu itu ada.
-        .filter((b) => g.grup === "Inbox" || g.grup === "Beranda" ||
+        .filter((b) => ["Inbox", "Beranda", "Bantuan"].includes(g.grup) ||
           !kodeDiizinkan || !b.kode || kodeDiizinkan.includes(b.kode))
         .map((b) => ({ ...b, label: labelItem(b.kode, b.label) })),
     }))
@@ -207,7 +236,7 @@ export function semuaMenu(peran) {
 export function boleh(peran, izin) {
   const p = PERAN[peran];
   if (!p) return false;
-  return p.izin.includes("*") || p.izin.includes(izin);
+  return p.izin.includes("*") || (p.izin.includes(izin) && !dicabut(peran, izin));
 }
 
 export function batasDiskon(peran) {

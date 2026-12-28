@@ -3,11 +3,13 @@
 // tombol, biar tampilan utamanya bersih — baru muncul kalau memang
 // mau menyaring datanya.
 
-import { dbase, collection, getDocs, query, where, orderBy } from "./db.js?v=4.1.0";
-import { sesi } from "./auth.js?v=4.1.0";
-import { muatTipe } from "./tipe.js?v=4.1.0";
-import { rupiah, aman, namaTampilan } from "./ui.js?v=4.1.0";
-import { resolveNamaSales, hargaEfektif, sudahLunas } from "./cetak.js?v=4.1.0";
+import { hitungLaba, ringkasLaba, htmlLaba } from "./laba.js?v=5.2.1";
+import { aturSaringStok } from "./stok.js?v=5.2.1";
+import { dbase, collection, getDocs, query, where, orderBy } from "./db.js?v=5.2.1";
+import { sesi } from "./auth.js?v=5.2.1";
+import { muatTipe } from "./tipe.js?v=5.2.1";
+import { rupiah, aman, namaTampilan } from "./ui.js?v=5.2.1";
+import { resolveNamaSales, hargaEfektif, sudahLunas } from "./cetak.js?v=5.2.1";
 
 const NAMA_BULAN = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
   "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
@@ -152,7 +154,7 @@ export async function halamanDashboard(wadah) {
 
   wadah.innerHTML = `<section class="lembar">
     <div class="lembar-atas">
-      <h2 class="judul">Dashboard penjualan</h2>
+      <h2 class="judul">Dashboard &amp; laba</h2>
       <button class="tombol tombol--kecil" id="toggle-filter">Filter</button>
     </div>
 
@@ -194,6 +196,11 @@ export async function halamanDashboard(wadah) {
 
     <div id="d-kpi" class="tiga" style="margin-top:16px">
       <p class="hampa">Memuat…</p>
+    </div>
+
+    <div class="lembar" style="margin-top:16px" id="d-laba-wadah">
+      <h3 class="judul" style="font-size:15px">Laba <small class="kunci">hanya terlihat Superadmin</small></h3>
+      <div id="d-laba" style="margin-top:10px"><p class="hampa">Menghitung…</p></div>
     </div>
 
     <div class="dua" style="margin-top:16px;align-items:start">
@@ -241,7 +248,7 @@ export async function halamanDashboard(wadah) {
   wadah.querySelector("#d-detail-tutup")
     .addEventListener("click", () => { detailWadah.hidden = true; });
 
-  let dataSpk = [];
+  let dataSpk = [], laba = null, galatLaba = "";
 
   async function muatSemua(tahun) {
     const dari = new Date(tahun, 0, 1);
@@ -274,6 +281,9 @@ export async function halamanDashboard(wadah) {
         : (petaNama.get(t.salesUid) || t.salesNama || "-");
     });
 
+    laba = null;
+    try { laba = await hitungLaba(dataSpk); } catch (err) { galatLaba = err.message; }
+
     // Isi opsi Sales dari data yang benar-benar ada, sekali saja.
     const pilihSales = wadah.querySelector("#d-sales");
     if (pilihSales.children.length <= 1) {
@@ -302,6 +312,11 @@ export async function halamanDashboard(wadah) {
 
   function gambarUlang() {
     const terpilih = terapkanFilter();
+    const pilihan = new Set(terpilih.map((t) => t.id));
+    const labaEl = wadah.querySelector("#d-laba");
+    labaEl.innerHTML = laba ? htmlLaba(ringkasLaba(laba.baris.filter((b) => pilihan.has(b.t.id))))
+      : `<p class="petunjuk">Laba gagal dihitung: ${aman(galatLaba)}</p>`;
+    labaEl.querySelector("[data-isi-modal]")?.addEventListener("click", () => aturSaringStok("tanpamodal"));
 
     const totalNilai = terpilih.reduce((s, t) => s + hargaEfektif(t), 0);
     const lunas = terpilih.filter((t) => sudahLunas(t)).length;

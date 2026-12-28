@@ -10,9 +10,15 @@
 // dicoba, tidak langsung mengunci siapa pun sebelum owner benar-
 // benar menyimpan sesuatu.
 
-import { dbase, doc, getDoc, setDoc, serverTimestamp, catat } from "./db.js?v=4.1.0";
-import { bolehAkses } from "./auth.js?v=4.1.0";
-import { aman, kabar } from "./ui.js?v=4.1.0";
+import { dbase, doc, getDoc, setDoc, serverTimestamp, catat } from "./db.js?v=5.2.1";
+import { bolehAkses } from "./auth.js?v=5.2.1";
+import { aman, kabar } from "./ui.js?v=5.2.1";
+
+import { WEWENANG } from "./izin.js?v=5.2.1";
+
+// Menu yang belum ada saat suatu peran diatur tampil dulu, supaya menu
+// baru dari pembaruan aplikasi tidak hilang diam-diam.
+const KODE_BARU_V5 = ["KAS-01", "RPT-01", "INV-08", "DOK-03", "DOK-04", "PND-01"];
 
 let override = null; // null = belum dimuat sama sekali
 let sudahDimuat = false;
@@ -35,11 +41,19 @@ export async function muatAksesKustom(paksa = false) {
 // diatur ulang oleh owner (roles.js lalu pakai daftar bawaan).
 export function daftarKodeUntuk(peran) {
   if (!override || !Array.isArray(override[peran])) return null;
-  return override[peran];
+  const dikenal = override.dikenal?.[peran];
+  return [...override[peran], ...KODE_BARU_V5.filter((k) => !dikenal?.includes(k))];
 }
 
-async function simpanAkses(peran, daftarKode) {
-  const isi = { ...(override || {}), [peran]: daftarKode };
+// Wewenang yang dicabut Superadmin dari peran ini (Panel Akses).
+export function dicabut(peran, izin) {
+  return !!override?.cabut?.[peran]?.includes(izin);
+}
+
+async function simpanAkses(peran, daftarKode, cabut) {
+  const isi = { ...(override || {}), [peran]: daftarKode,
+    dikenal: { ...(override?.dikenal || {}), [peran]: KODE_BARU_V5 },
+    cabut: { ...(override?.cabut || {}), [peran]: cabut } };
   await setDoc(doc(dbase, "pengaturan", "akses_kustom"), {
     ...isi, diubahPada: serverTimestamp(),
   });
@@ -51,6 +65,7 @@ async function simpanAkses(peran, daftarKode) {
 const PERAN_DIATUR = [
   { kunci: "owner", label: "Superadmin", tetap: true },
   { kunci: "admin", label: "Admin" },
+  { kunci: "admin_stnk", label: "Admin STNK" },
   { kunci: "sales", label: "Sales" },
   { kunci: "kasir", label: "Kasir" },
   { kunci: "biro_jasa", label: "Biro Jasa", tetap: true },
@@ -70,8 +85,8 @@ export async function halamanAkses(wadah, PERAN) {
 
   wadah.innerHTML = `<section class="lembar">
     <div class="lembar-atas"><h2 class="judul">Panel Akses</h2></div>
-    <p class="petunjuk">Hilangkan centang untuk menyembunyikan menu dari suatu
-      peran. Superadmin selalu akses penuh dan tidak bisa dibatasi. Menu
+    <p class="petunjuk"><b>Menu</b> mengatur apa yang terlihat, <b>Wewenang</b> mengatur apa
+      yang boleh dilakukan (dijaga juga di server). Hilangkan centang untuk mencabutnya dari suatu peran. Superadmin selalu akses penuh dan tidak bisa dibatasi. Menu
       bertanda "khusus Superadmin" tidak bisa diberikan ke peran lain.</p>
     <label class="pilihan" style="margin:10px 0">
       <input type="checkbox" id="gembok-akses">
@@ -123,7 +138,7 @@ export async function halamanAkses(wadah, PERAN) {
       PERAN.owner.menu.map((g) => `<div class="pemisah">${aman(g.grup)}</div>
         ${g.butir.map((b) => {
           const punya = milik.has(b.kode);
-          const selalu = punya && ["Inbox", "Beranda"].includes(g.grup);
+          const selalu = punya && ["Inbox", "Beranda", "Bantuan"].includes(g.grup);
           const bebas = punya && !tetap && !selalu;
           return `<label class="akses-baris">
             <input type="checkbox" ${bebas ? `data-kode="${aman(b.kode)}"` : ""}
@@ -131,13 +146,23 @@ export async function halamanAkses(wadah, PERAN) {
             <span>${aman(punya ? milik.get(b.kode).label : b.label)}</span>
             <small>${punya ? (selalu && !tetap ? "selalu tampil" : "")
               : KHUSUS.has(b.kode) ? "khusus Superadmin" : "tidak tersedia untuk peran ini"}</small></label>`;
-        }).join("")}`).join("");
+        }).join("")}`).join("") + `<div class="pemisah pemisah--tebal">Wewenang</div>` +
+      WEWENANG.map((w) => {
+        const punya = peranAktif === "owner" || w.peran.includes(peranAktif);
+        const bebas = punya && !tetap;
+        return `<label class="akses-baris"><input type="checkbox" ${bebas ? `data-wewenang="${w.kunci}"` : ""}
+          ${punya && (peranAktif === "owner" || !dicabut(peranAktif, w.kunci)) ? "checked" : ""} disabled>
+          <span>${aman(w.label)}</span><small>${punya ? "" : "tidak tersedia untuk peran ini"}</small></label>`;
+      }).join("") + `<label class="akses-baris"><input type="checkbox" ${peranAktif === "owner" ? "checked" : ""} disabled>
+        <span>Melihat harga modal, profit, dan laba</span><small>${peranAktif === "owner" ? "" : "khusus Superadmin"}</small></label>
+      <label class="akses-baris"><input type="checkbox" ${peranAktif === "owner" ? "checked" : ""} disabled>
+        <span>Menghapus data dan mengoreksi pembayaran</span><small>${peranAktif === "owner" ? "" : "khusus Superadmin"}</small></label>`;
     terapkanKunci();
   }
 
   function terapkanKunci() {
     const buka = gembokEl.checked;
-    const ada = checklistEl.querySelectorAll("input[data-kode]");
+    const ada = checklistEl.querySelectorAll("input[data-kode], input[data-wewenang]");
     ada.forEach((i) => (i.disabled = !buka));
     tombolSimpan.disabled = !buka || !ada.length;
     tombolReset.disabled = !buka || !ada.length;
@@ -163,9 +188,11 @@ export async function halamanAkses(wadah, PERAN) {
       return;
     }
     try {
-      await simpanAkses(peranAktif, dipilih);
-      kabar("Akses tersimpan. Muat ulang halaman untuk lihat perubahannya" +
-            " di sidebar peran terkait.", "netral");
+      const cabut = [...checklistEl.querySelectorAll("input[data-wewenang]:not(:checked)")]
+        .map((i) => i.dataset.wewenang);
+      await simpanAkses(peranAktif, dipilih, cabut);
+      kabar("Akses tersimpan. Berlaku saat karyawan itu masuk lagi" +
+            " atau memuat ulang halamannya.", "netral");
     } catch (err) {
       kabar("Gagal menyimpan: " + err.message, "rem");
     }
@@ -175,6 +202,9 @@ export async function halamanAkses(wadah, PERAN) {
     try {
       const isi = { ...(override || {}) };
       delete isi[peranAktif];
+      ["dikenal", "cabut"].forEach((k) => {
+        if (isi[k]) { isi[k] = { ...isi[k] }; delete isi[k][peranAktif]; }
+      });
       await setDoc(doc(dbase, "pengaturan", "akses_kustom"), isi);
       override = isi;
       kabar(`Peran ${peranAktif} dikembalikan ke bawaan. Muat ulang halaman.`,

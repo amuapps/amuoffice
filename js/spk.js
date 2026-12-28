@@ -7,30 +7,33 @@
 // dikunci ke SPK ini (jadi Dipesan). Tidak ada → SPK-nya sendiri
 // yang berstatus Indent, tanpa membuat unit palsu di Data Unit.
 
+import { runTransaction } from "./db.js?v=5.2.1";
 import {
   dbase, doc, collection, setDoc, getDoc, updateDoc, getDocs, query, where,
   limit, writeBatch, serverTimestamp, increment, catat,
   sertakanLog, tandaBaru, nomorBerikutnya, nomorBerikutnyaBulanan,
-} from "./db.js?v=4.1.0";
-import { sesi, bolehAkses, konfirmasiPassword } from "./auth.js?v=4.1.0";
-import { batasDiskon, muatBatasDiskon, PERAN } from "./roles.js?v=4.1.0";
-import { DP_MINIMUM } from "./config.js?v=4.1.0";
-import { muatTipe, tipeDari } from "./tipe.js?v=4.1.0";
+} from "./db.js?v=5.2.1";
+import { sesi, bolehAkses, konfirmasiPassword } from "./auth.js?v=5.2.1";
+import { batasDiskon, muatBatasDiskon, PERAN } from "./roles.js?v=5.2.1";
+import { DP_MINIMUM } from "./config.js?v=5.2.1";
+import { muatTipe, tipeDari } from "./tipe.js?v=5.2.1";
 import { cariUnitReady, muatSemuaUnitReadyRingkas,
-  kunciUnitTransaksi, lepasUnitTransaksi, lepasUnitPermanen } from "./stok.js?v=4.1.0";
+  kunciUnitTransaksi, lepasUnitTransaksi, lepasUnitPermanen } from "./stok.js?v=5.2.1";
 import { formPelanggan, bacaFormPelanggan, simpanPelangganOtomatis,
-         pasangHurufBesarPelanggan, cekTelepon } from "./pelanggan.js?v=4.1.0";
-import { muatSaranKecamatan, muatSaranKota } from "./referensi.js?v=4.1.0";
-import { muatLeasing, leasingAktif, leasingDari } from "./leasing.js?v=4.1.0";
-import { muatRekening, rekeningAktif, rekeningDari } from "./rekening.js?v=4.1.0";
-import { muatAgen, agenAktif, agenDari } from "./agen.js?v=4.1.0";
+         pasangHurufBesarPelanggan, cekTelepon } from "./pelanggan.js?v=5.2.1";
+import { muatSaranKecamatan, muatSaranKota } from "./referensi.js?v=5.2.1";
+import { muatLeasing, leasingAktif, leasingDari } from "./leasing.js?v=5.2.1";
+import { panelBatalSpk } from "./batalspk.js?v=5.2.1";
+import { denganKas, kasKoreksiRiwayat, pastikanSegar, akunPembayaranAwal } from "./kasdata.js?v=5.2.1";
+import { muatRekening, rekeningAktif, rekeningDari } from "./rekening.js?v=5.2.1";
+import { muatAgen, agenAktif, agenDari } from "./agen.js?v=5.2.1";
 import { cetakSpk, mintaCetakKuitansi as catatPembayaran, labelTombolKuitansi,
-  hitungTotalDibayar, resolveNamaSales, cetakKuitansiRevisi, hargaEfektif,
-  cetakKoreksiRiwayatBayar, sudahLunas } from "./cetak.js?v=4.1.0";
-import { konfirmasi, tanya, beritahu } from "./dialog.js?v=4.1.0";
-import { buatNotifikasi, beriTahuSemuaOwner } from "./notifikasi.js?v=4.1.0";
+  uangDiterima, resolveNamaSales, cetakKuitansiRevisi, hargaEfektif,
+  cetakKoreksiRiwayatBayar, sudahLunas } from "./cetak.js?v=5.2.1";
+import { konfirmasi, tanya, beritahu } from "./dialog.js?v=5.2.1";
+import { buatNotifikasi, beriTahuSemuaOwner } from "./notifikasi.js?v=5.2.1";
 import { rupiah, aman, kabar, pasangFormatUang, bacaAngka, namaTampilan, tanggal,
-  kunciHari, keTanggal } from "./ui.js?v=4.1.0";
+  kunciHari, keTanggal } from "./ui.js?v=5.2.1";
 
 // Master Tipe Motor bisa berisi beberapa dokumen dengan nama yang
 // SAMA (mis. satu tipe diinput ulang per warna/tahun/harga). Di form
@@ -254,6 +257,11 @@ function panelPayment(grupTipe, daftarLeasing, daftarRekening) {
 }
 
 export async function halamanSpk(wadah) {
+  if (!bolehAkses("spk.buat")) {
+    wadah.innerHTML = `<section class="lembar"><div class="hampa"><p>Wewenang membuat SPK dicabut
+      untuk peran Anda. Hubungi Superadmin.</p></div></section>`;
+    return;
+  }
   wadah.innerHTML = `<p class="hampa">Memuat…</p>`;
   let daftarTipe = [], daftarLeasing = [], daftarRekening = [];
   let daftarAgen = [], daftarUnitReady = [], daftarSales = [];
@@ -280,7 +288,7 @@ export async function halamanSpk(wadah) {
         // Biro Jasa = pihak eksternal (bukan karyawan penjual), jadi
         // tidak ditawarkan sebagai "atas nama karyawan".
         .filter((u) => u.aktif !== false && u.peran !== "owner" &&
-          u.peran !== "biro_jasa")
+          !["biro_jasa", "admin_stnk"].includes(u.peran))
         .sort((a, b) => (a.nama || "").localeCompare(b.nama || ""));
     }
   } catch (err) {
@@ -1050,7 +1058,7 @@ export async function pasangEditPelangganSpk(kontainer, t, muatUlang) {
       // Biro Jasa = pihak eksternal (bukan karyawan penjual), jadi
         // tidak ditawarkan sebagai "atas nama karyawan".
         .filter((u) => u.aktif !== false && u.peran !== "owner" &&
-          u.peran !== "biro_jasa")
+          !["biro_jasa", "admin_stnk"].includes(u.peran))
       .sort((a, b) => (a.nama || "").localeCompare(b.nama || ""));
     if (t.salesUid && t.salesUid !== sesi.uid &&
         !daftarSalesPilihan.some((s) => s.id === t.salesUid)) {
@@ -1369,14 +1377,21 @@ export async function pasangEditPelangganSpk(kontainer, t, muatUlang) {
     // otomatis = tunai + transfer, bukan diketik manual lagi.
     function perbaruiTransferOtomatisEdit() {
       if (wadahTT.hidden) return;
-      const efektif = Math.max(bacaAngka(otrEl) - bacaAngka(diskonEl), 0);
+      // Kuitansi sudah terbit: uangnya sudah pasti, jadi sisanya dihitung
+      // dari yang diterima, bukan dari harga motor.
+      const target = t.kuitansiTercetak ? dpSaatIni
+        : Math.max(bacaAngka(otrEl) - bacaAngka(diskonEl), 0);
       const tunai = bacaAngka(jmlTunaiEl);
-      jmlTransferEl.value = rupiah(Math.max(efektif - tunai, 0));
+      jmlTransferEl.value = rupiah(Math.max(target - tunai, 0));
       bayarEl.value = rupiah(tunai + bacaAngka(jmlTransferEl));
       perbaruiTagihanLeasingEdit();
     }
     jmlTunaiEl && jmlTunaiEl.addEventListener("input", perbaruiTransferOtomatisEdit);
-    diskonEl.addEventListener("input", perbaruiTransferOtomatisEdit);
+    jmlTransferEl && jmlTransferEl.addEventListener("input", () => {
+      bayarEl.value = rupiah(bacaAngka(jmlTunaiEl) + bacaAngka(jmlTransferEl));
+      perbaruiTagihanLeasingEdit();
+    });
+    if (!t.kuitansiTercetak) diskonEl.addEventListener("input", perbaruiTransferOtomatisEdit);
 
     [tunaiEl, transferEl, kreditEl].forEach((el) => el.addEventListener("change", () => {
       wadahRekening.hidden = !transferEl.checked;
@@ -1494,7 +1509,7 @@ export async function pasangEditPelangganSpk(kontainer, t, muatUlang) {
 
     let fatal = false; // apa pun di luar pembeli/pemakai dianggap "fatal"
     let perluGantiUnit = false, lepasUnitDiminta = false, unitIdDipilihManual = null;
-    let dpBerubah = false, dpBaru = 0, dpLama = 0;
+    let dpBerubah = false, dpBaru = 0, dpLama = 0, pindahAkun = false;
     let riwayatLainAksi = [];
     let koreksiRiwayatLainUntukCetak = null;
     if (owner) {
@@ -1610,6 +1625,14 @@ export async function pasangEditPelangganSpk(kontainer, t, muatUlang) {
         dataBaru.jumlahTunai = caraBayarBaru.includes("tunai") ? dpBaru : 0;
         dataBaru.jumlahTransfer = caraBayarBaru.includes("transfer") ? dpBaru : 0;
       }
+      // Cara bayar, rekening, atau pembagian tunai/transfer dibetulkan
+      // setelah uangnya tercatat: buku kas ikut pindah akun.
+      const tunaiTransfer = (c) => ["tunai", "transfer"].filter((x) => (c || []).includes(x)).join("+");
+      pindahAkun = !!(t.kuitansiTercetak && t.riwayatBayar?.[0]?.akun?.length) &&
+        (tunaiTransfer(caraBayarBaru) !== tunaiTransfer(t.caraBayar) ||
+         (caraBayarBaru.includes("transfer") && rekeningBaru !== (t.rekeningId || null)) ||
+         (tunaiTransfer(caraBayarBaru) === "tunai+transfer" && dataBaru.jumlahTunai !== (t.jumlahTunai || 0)));
+      if (pindahAkun) fatal = true;
       if (!t.kuitansiTercetak) {
         // Belum ada kuitansi sama sekali — aman diedit bebas,
         // dipakai nanti sebagai DP saat kuitansi pertama dicetak.
@@ -1758,6 +1781,9 @@ export async function pasangEditPelangganSpk(kontainer, t, muatUlang) {
         }
       }
       try {
+        // Ada pembayaran/pembatalan baru dari orang lain sejak form ini
+        // dibuka: berhenti sebelum menyentuh unit.
+        await runTransaction(dbase, (trx) => pastikanSegar(trx, t));
         // ── Ganti unit (kalau tipe/warna berubah) — SECARA ATOMIK,
         // sama seperti perbaikan di alur bikin SPK baru. Dilakukan
         // di LUAR writeBatch (Firestore tidak bisa baca-ulang di
@@ -1821,7 +1847,7 @@ export async function pasangEditPelangganSpk(kontainer, t, muatUlang) {
         // yang dikoreksi, dan dokumen Kuitansi Revisi dicetak sebagai
         // bukti resmi tiap koreksi.
         let entriRevisiUntukCetak = null;
-        if (perluRevisiDp || riwayatLainAksi.length) {
+        if (perluRevisiDp || pindahAkun || riwayatLainAksi.length) {
           let riwayatBaru = Array.isArray(t.riwayatBayar) && t.riwayatBayar.length
             ? [...t.riwayatBayar]
             : [{ kuitansiNo: t.kuitansiNo, kodeAman: t.kuitansiKode, jumlah: dpLama || t.jumlahBayar || 0,
@@ -1841,6 +1867,11 @@ export async function pasangEditPelangganSpk(kontainer, t, muatUlang) {
             dataBaru.kuitansiRevisi = [...revisiLama, catatanRevisi];
             entriRevisiUntukCetak = catatanRevisi;
             dataBaru.jumlahBayar = dpBaru; // supaya cetak ULANG dokumen SPK ikut tampilkan angka terkoreksi
+          }
+
+          if (pindahAkun) {
+            riwayatBaru[0] = { ...riwayatBaru[0],
+              akun: await akunPembayaranAwal({ ...t, ...dataBaru }, riwayatBaru[0].jumlah || 0) };
           }
 
           if (riwayatLainAksi.length) {
@@ -1906,14 +1937,17 @@ export async function pasangEditPelangganSpk(kontainer, t, muatUlang) {
         }
 
         try {
-          const batch = writeBatch(dbase);
-          batch.update(doc(dbase, "transaksi", t.id), dataBaru);
-          sertakanLog(batch, fatal ? "perubahan_spk_fatal_owner" : "perubahan_spk_diterapkan_owner", {
+          await denganKas(async (trx, kas) => {
+          await pastikanSegar(trx, t);
+          trx.update(doc(dbase, "transaksi", t.id), dataBaru);
+          // Pembayaran yang dikoreksi ikut dikoreksi di buku kas.
+          if (dataBaru.riwayatBayar) kasKoreksiRiwayat(kas, t, t.riwayatBayar, dataBaru.riwayatBayar, catatanPerubahan);
+          sertakanLog(trx, fatal ? "perubahan_spk_fatal_owner" : "perubahan_spk_diterapkan_owner", {
             koleksi: "transaksi", docId: t.id,
             ringkas: `${t.spkNo} · ${catatanPerubahan}` +
                      (riwayatLainAksi.length ? ` · Koreksi riwayat: ${alasanRiwayatLain.trim()}` : ""),
           });
-          await batch.commit();
+          });
           // Sinkronkan juga ke koleksi "pelanggan" (Database Konsumen)
           // — SEBELUM ini, koreksi nama/data pembeli lewat form Ubah
           // cuma tersimpan di transaksi.pembeli, tidak pernah ikut ke
@@ -2034,8 +2068,8 @@ export async function mintaBatalkanSpk(t, muatUlang) {
     return;
   }
 
-  const totalDibayar = hitungTotalDibayar(t);
-  const lunas = hargaEfektif(t) > 0 && totalDibayar >= hargaEfektif(t);
+  const totalDibayar = uangDiterima(t);
+  const lunas = sudahLunas(t);
   if (lunas) {
     await beritahu({
       judul: "Tidak Bisa Dibatalkan",
@@ -2048,12 +2082,25 @@ export async function mintaBatalkanSpk(t, muatUlang) {
   }
 
   const owner = sesi && sesi.peran === "owner";
+  if (owner) {
+    await panelBatalSpk(t, { async selesai(alasan) {
+      kabar(`SPK ${t.spkNo} dibatalkan.`, "netral");
+      if (t.salesUid && t.salesUid !== sesi.uid) {
+        await buatNotifikasi(t.salesUid, "SPK Dibatalkan",
+          `SPK ${t.spkNo} (${t.pembeli?.nama || "-"}) dibatalkan Owner. Alasan: ${alasan}`, "#/laporan");
+      }
+      if (muatUlang) await muatUlang();
+    } });
+    return;
+  }
+
+  // Admin/Sales: hanya mengajukan.
   const namaSalesInput = await resolveNamaSales(t);
   const konteksSpk = `SPK ${t.spkNo} — pembeli ${aman(t.pembeli?.nama || "-")}, ` +
     `di-input oleh ${aman(namaSalesInput)}, unit ${aman(t.tipeNama)} ${aman(t.warna)}.`;
 
   const alasan = await tanya({
-    judul: owner ? "Batalkan SPK" : "Ajukan Pembatalan SPK",
+    judul: "Ajukan Pembatalan SPK",
     pesan: `Alasan pembatalan SPK ${t.spkNo} (wajib diisi, akan tercatat).`,
     petunjuk: "mis. Konsumen batal, salah input data, dsb.",
   });
@@ -2066,9 +2113,9 @@ export async function mintaBatalkanSpk(t, muatUlang) {
   if (totalDibayar > 0) {
     const lanjut = await konfirmasi({
       judul: "Sudah Ada Pembayaran Diterima",
-      pesan: `${konteksSpk} Sudah menerima ${rupiah(totalDibayar)}. Pastikan ` +
-             `pengembaliannya sudah/akan diurus di luar sistem sebelum ` +
-             `lanjut membatalkan. Kalau dilanjutkan: unit kembali jadi ` +
+      pesan: `${konteksSpk} Sudah menerima ${rupiah(totalDibayar)}. Jumlah yang ` +
+             `dikembalikan ke konsumen ditentukan Superadmin saat menyetujui, ` +
+             `lalu otomatis tercatat di Buku Kas. Kalau disetujui: unit kembali jadi ` +
              `Ready (bisa dipakai SPK lain), SPK ini pindah ke daftar ` +
              `SPK Batal — riwayatnya tetap bisa dilihat tapi tidak bisa ` +
              `diaktifkan lagi. Lanjutkan?`,
@@ -2077,63 +2124,17 @@ export async function mintaBatalkanSpk(t, muatUlang) {
     if (!lanjut) return;
   } else {
     const lanjut = await konfirmasi({
-      judul: owner ? "Batalkan SPK ini?" : "Ajukan pembatalan SPK ini?",
-      pesan: `${konteksSpk} Kalau ${owner ? "dibatalkan" : "disetujui pembatalannya"}: ` +
+      judul: "Ajukan pembatalan SPK ini?",
+      pesan: `${konteksSpk} Kalau disetujui: ` +
              `unit kembali jadi Ready (bisa dipakai SPK lain), SPK ini pindah ` +
              `ke daftar SPK Batal — riwayatnya tetap bisa dilihat tapi tidak ` +
              `bisa diaktifkan lagi.`,
-      oke: owner ? "Batalkan" : "Ajukan", bahaya: true,
+      oke: "Ajukan", bahaya: true,
     });
     if (!lanjut) return;
   }
 
-  if (owner && t.kuitansiTercetak) {
-    const password = await tanya({
-      judul: "Konfirmasi Password",
-      pesan: `${konteksSpk} Data SPK ini sudah terkunci (kuitansi pernah ` +
-             `dicetak). Masukkan password untuk konfirmasi pembatalan.`,
-      petunjuk: "Password", tipeIsian: "password",
-    });
-    if (password === null) return;
-    try {
-      await konfirmasiPassword(password);
-    } catch {
-      kabar("Password salah. Pembatalan dibatalkan.", "rem");
-      return;
-    }
-  }
-
   try {
-    if (owner) {
-      const batch = writeBatch(dbase);
-      batch.update(doc(dbase, "transaksi", t.id), {
-        status: "batal",
-        alasanBatal: alasan.trim(),
-        dibatalkanPada: serverTimestamp(),
-        dibatalkanOleh: sesi.uid,
-      });
-      sertakanLog(batch, "spk_dibatalkan", {
-        koleksi: "transaksi", docId: t.id,
-        ringkas: `${t.spkNo} · ${alasan.trim()}`,
-      });
-      await batch.commit();
-      // Lepas unit (kalau ada) SETELAH status SPK-nya berhasil
-      // tersimpan — pakai lepasUnitTransaksi yang atomik (baca-ulang
-      // + tulis dalam SATU runTransaction), konsisten dengan
-      // kunciUnitTransaksi/lepasUnitTransaksi di tempat lain, bukan
-      // baca-lalu-tulis manual yang rawan race condition.
-      if (t.unitId) {
-        try { await lepasUnitTransaksi(t.unitId); } catch { /* unit mungkin sudah bukan booked, abaikan */ }
-      }
-      kabar(`SPK ${t.spkNo} dibatalkan.`, "netral");
-      // Beri tahu sales pemilik SPK ini, kalau bukan dia sendiri yang
-      // membatalkan (mis. Owner yang membatalkan SPK milik Sales lain).
-      if (t.salesUid && t.salesUid !== sesi.uid) {
-        await buatNotifikasi(t.salesUid, "SPK Dibatalkan",
-          `SPK ${t.spkNo} (${t.pembeli?.nama || "-"}) dibatalkan Owner. ` +
-          `Alasan: ${alasan.trim()}`, "#/laporan");
-      }
-    } else {
       await setDoc(doc(collection(dbase, "pengajuan")), {
         jenis: "batal_spk",
         transaksiId: t.id, spkNo: t.spkNo,
@@ -2153,7 +2154,6 @@ export async function mintaBatalkanSpk(t, muatUlang) {
         `${sesi.nama} mengajukan pembatalan SPK ${t.spkNo} ` +
         `(${t.pembeli?.nama || "-"}). Alasan: ${alasan.trim()}`);
       kabar("Pengajuan pembatalan terkirim, menunggu persetujuan Owner.", "netral");
-    }
     if (muatUlang) await muatUlang();
   } catch (err) {
     kabar("Gagal: " + err.message, "rem");
